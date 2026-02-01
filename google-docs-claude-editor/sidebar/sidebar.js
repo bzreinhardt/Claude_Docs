@@ -1,0 +1,659 @@
+// Sidebar UI Controller
+
+class SidebarController {
+  constructor() {
+    this.currentDocId = null;
+    this.currentTabId = null;
+    this.currentTabName = null;
+    this.suggestions = [];
+    this.isResizing = false;
+    this.init();
+  }
+
+  async init() {
+    this.bindElements();
+    this.bindEvents();
+    this.setupResizeHandler();
+    await this.checkCurrentTab();
+  }
+
+  bindElements() {
+    // Views
+    this.views = {
+      notDocs: document.getElementById('not-docs-view'),
+      main: document.getElementById('main-view'),
+      error: document.getElementById('error-view'),
+      auth: document.getElementById('auth-view'),
+      apiKey: document.getElementById('apikey-view')
+    };
+
+    // Elements
+    this.docStatus = document.getElementById('doc-status');
+    this.docTitle = document.querySelector('.doc-title');
+    this.getSuggestionsBtn = document.getElementById('get-suggestions-btn');
+    this.progressSection = document.getElementById('progress-section');
+    this.progressFill = document.querySelector('.progress-fill');
+    this.progressText = document.querySelector('.progress-text');
+    this.suggestionsSection = document.getElementById('suggestions-section');
+    this.suggestionsList = document.getElementById('suggestions-list');
+    this.suggestionCount = document.getElementById('suggestion-count');
+    this.noSuggestions = document.getElementById('no-suggestions');
+    this.acceptAllBtn = document.getElementById('accept-all-btn');
+    this.rejectAllBtn = document.getElementById('reject-all-btn');
+    this.errorMessage = document.querySelector('.error-message');
+    this.retryBtn = document.getElementById('retry-btn');
+    this.authBtn = document.getElementById('auth-btn');
+    this.openOptionsBtn = document.getElementById('open-options-btn');
+    this.settingsBtn = document.getElementById('settings-btn');
+
+    // Panel elements
+    this.suggestionsPanel = document.querySelector('.suggestions-panel');
+    this.toggleSuggestionsBtn = document.getElementById('toggle-suggestions-btn');
+    this.resizeHandle = document.getElementById('resize-handle');
+
+    // Chat elements
+    this.chatMessages = document.getElementById('chat-messages');
+    this.chatInput = document.getElementById('chat-input');
+    this.sendBtn = document.getElementById('send-btn');
+    this.clearChatBtn = document.getElementById('clear-chat-btn');
+
+    // Selection elements
+    this.getSelectionBtn = document.getElementById('get-selection-btn');
+    this.selectionPreview = document.getElementById('selection-preview');
+    this.selectionText = document.getElementById('selection-text');
+    this.clearSelectionBtn = document.getElementById('clear-selection-btn');
+    this.currentSelection = '';
+  }
+
+  bindEvents() {
+    this.getSuggestionsBtn.addEventListener('click', () => this.getSuggestions());
+    this.acceptAllBtn.addEventListener('click', () => this.acceptAll());
+    this.rejectAllBtn.addEventListener('click', () => this.rejectAll());
+    this.retryBtn.addEventListener('click', () => this.getSuggestions());
+    this.authBtn.addEventListener('click', () => this.authenticate());
+    this.openOptionsBtn.addEventListener('click', () => this.openOptions());
+    this.settingsBtn.addEventListener('click', () => this.openOptions());
+
+    // Panel toggle
+    this.toggleSuggestionsBtn.addEventListener('click', () => this.toggleSuggestions());
+
+    // Chat events
+    this.sendBtn.addEventListener('click', () => this.sendMessage());
+    this.chatInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        this.sendMessage();
+      }
+    });
+    this.chatInput.addEventListener('input', () => this.autoResizeInput());
+    this.clearChatBtn.addEventListener('click', () => this.clearChat());
+
+    // Selection events
+    this.getSelectionBtn.addEventListener('click', () => this.getSelection());
+    this.clearSelectionBtn.addEventListener('click', () => this.clearSelection());
+
+    // Listen for messages from background
+    chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+      if (message.type === 'progress') {
+        this.updateProgress(message.progress, message.text);
+      }
+    });
+
+    // Listen for tab changes
+    chrome.tabs.onActivated.addListener(() => this.checkCurrentTab());
+    chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+      if (changeInfo.url) {
+        this.checkCurrentTab();
+      }
+    });
+  }
+
+  setupResizeHandler() {
+    let startY = 0;
+    let startHeight = 0;
+
+    const onMouseMove = (e) => {
+      if (!this.isResizing) return;
+
+      const delta = e.clientY - startY;
+      const newHeight = Math.max(60, Math.min(startHeight + delta, window.innerHeight * 0.7));
+      this.suggestionsPanel.style.flex = `0 0 ${newHeight}px`;
+    };
+
+    const onMouseUp = () => {
+      this.isResizing = false;
+      document.removeEventListener('mousemove', onMouseMove);
+      document.removeEventListener('mouseup', onMouseUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+
+    this.resizeHandle.addEventListener('mousedown', (e) => {
+      this.isResizing = true;
+      startY = e.clientY;
+      startHeight = this.suggestionsPanel.offsetHeight;
+      document.addEventListener('mousemove', onMouseMove);
+      document.addEventListener('mouseup', onMouseUp);
+      document.body.style.cursor = 'ns-resize';
+      document.body.style.userSelect = 'none';
+    });
+  }
+
+  async checkCurrentTab() {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+
+      if (!tab?.url || !tab.url.includes('docs.google.com/document')) {
+        this.showView('notDocs');
+        return;
+      }
+
+      // Extract document ID from URL
+      const match = tab.url.match(/\/document\/d\/([a-zA-Z0-9-_]+)/);
+      if (!match) {
+        this.showView('notDocs');
+        return;
+      }
+
+      const newDocId = match[1];
+
+      // Extract tab ID from URL query parameter (e.g., ?tab=t.0)
+      const url = new URL(tab.url);
+      const newTabId = url.searchParams.get('tab') || null;
+
+      // If document changed, clear chat
+      if (this.currentDocId && this.currentDocId !== newDocId) {
+        await this.clearChat();
+      }
+
+      // If tab changed within the same document, update suggestions
+      const tabChanged = this.currentTabId !== newTabId;
+
+      this.currentDocId = newDocId;
+      this.currentTabId = newTabId;
+
+      // Try to get tab name from content script
+      try {
+        const response = await chrome.tabs.sendMessage(tab.id, { type: 'getDocumentInfo' });
+        if (response?.tabName) {
+          this.currentTabName = response.tabName;
+        }
+      } catch (e) {
+        // Content script might not be ready
+      }
+
+      // Update display
+      let titleText = tab.title.replace(' - Google Docs', '');
+      if (this.currentTabName) {
+        titleText += ` (${this.currentTabName})`;
+      } else if (this.currentTabId) {
+        titleText += ` (Tab)`;
+      }
+      this.docTitle.textContent = titleText;
+      this.docStatus.textContent = this.currentTabId ? `Tab: ${this.currentTabId}` : 'Document detected';
+
+      // Check if API key is configured
+      const { anthropicApiKey } = await chrome.storage.sync.get('anthropicApiKey');
+      if (!anthropicApiKey) {
+        this.showView('apiKey');
+        return;
+      }
+
+      this.showView('main');
+
+      // Load chat history
+      await this.loadChatHistory();
+    } catch (error) {
+      console.error('Error checking tab:', error);
+      this.showError('Failed to detect document');
+    }
+  }
+
+  showView(viewName) {
+    Object.values(this.views).forEach(view => view.classList.add('hidden'));
+    if (this.views[viewName]) {
+      this.views[viewName].classList.remove('hidden');
+    }
+  }
+
+  toggleSuggestions() {
+    this.suggestionsPanel.classList.toggle('collapsed');
+  }
+
+  async getSuggestions() {
+    try {
+      this.getSuggestionsBtn.disabled = true;
+      this.progressSection.classList.remove('hidden');
+      this.suggestionsSection.classList.add('hidden');
+      this.noSuggestions.classList.add('hidden');
+      this.updateProgress(10, 'Authenticating with Google...');
+
+      // Request suggestions from background service worker
+      const response = await chrome.runtime.sendMessage({
+        type: 'getSuggestions',
+        docId: this.currentDocId,
+        tabId: this.currentTabId
+      });
+
+      if (response.error) {
+        if (response.error === 'auth_required') {
+          this.showView('auth');
+          return;
+        }
+        throw new Error(response.error);
+      }
+
+      this.suggestions = response.suggestions || [];
+      this.displaySuggestions();
+    } catch (error) {
+      console.error('Error getting suggestions:', error);
+      this.showError(error.message);
+    } finally {
+      this.getSuggestionsBtn.disabled = false;
+      this.progressSection.classList.add('hidden');
+    }
+  }
+
+  updateProgress(percent, text) {
+    this.progressFill.style.width = `${percent}%`;
+    this.progressText.textContent = text;
+  }
+
+  displaySuggestions() {
+    if (this.suggestions.length === 0) {
+      this.noSuggestions.classList.remove('hidden');
+      return;
+    }
+
+    this.suggestionsSection.classList.remove('hidden');
+    this.suggestionCount.textContent = `(${this.suggestions.length})`;
+    this.suggestionsList.innerHTML = '';
+
+    this.suggestions.forEach((suggestion, index) => {
+      const card = this.createSuggestionCard(suggestion, index);
+      this.suggestionsList.appendChild(card);
+    });
+  }
+
+  createSuggestionCard(suggestion, index) {
+    const card = document.createElement('div');
+    card.className = 'suggestion-card';
+    card.dataset.index = index;
+    card.dataset.id = suggestion.id;
+
+    const typeClass = suggestion.category?.toLowerCase() || '';
+    const priorityClass = suggestion.priority?.toLowerCase() || 'medium';
+
+    card.innerHTML = `
+      <div class="suggestion-header">
+        <span class="suggestion-type ${typeClass}">${suggestion.category || suggestion.type}</span>
+        <span class="suggestion-priority ${priorityClass}">${suggestion.priority || ''}</span>
+      </div>
+      <div class="suggestion-content">
+        ${suggestion.original_text ? `<div class="suggestion-original">${this.escapeHtml(suggestion.original_text)}</div>` : ''}
+        ${suggestion.suggested_text ? `<div class="suggestion-replacement">${this.escapeHtml(suggestion.suggested_text)}</div>` : ''}
+      </div>
+      <div class="suggestion-explanation">${this.escapeHtml(suggestion.explanation)}</div>
+      <div class="suggestion-actions">
+        <button class="small-btn accept-btn">Accept</button>
+        <button class="small-btn reject-btn">Reject</button>
+        <button class="small-btn discuss-btn">Discuss</button>
+      </div>
+    `;
+
+    // Bind accept/reject/discuss buttons
+    card.querySelector('.accept-btn').addEventListener('click', () => this.acceptSuggestion(index));
+    card.querySelector('.reject-btn').addEventListener('click', () => this.rejectSuggestion(index));
+    card.querySelector('.discuss-btn').addEventListener('click', () => this.discussSuggestion(index));
+
+    return card;
+  }
+
+  escapeHtml(text) {
+    if (!text) return '';
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
+  async acceptSuggestion(index) {
+    const suggestion = this.suggestions[index];
+    const card = this.suggestionsList.querySelector(`[data-index="${index}"]`);
+
+    try {
+      card.classList.add('accepted');
+      card.querySelector('.suggestion-actions').innerHTML = '<span style="color: #4caf50;">Accepted</span>';
+
+      // Send accept request to background
+      const response = await chrome.runtime.sendMessage({
+        type: 'acceptSuggestion',
+        docId: this.currentDocId,
+        tabId: this.currentTabId,
+        suggestion: suggestion
+      });
+
+      if (response.error) {
+        throw new Error(response.error);
+      }
+    } catch (error) {
+      console.error('Error accepting suggestion:', error);
+      card.classList.remove('accepted');
+      this.showError(`Failed to apply: ${error.message}`);
+    }
+  }
+
+  async rejectSuggestion(index) {
+    const suggestion = this.suggestions[index];
+    const card = this.suggestionsList.querySelector(`[data-index="${index}"]`);
+
+    try {
+      card.classList.add('rejected');
+      card.querySelector('.suggestion-actions').innerHTML = '<span style="color: #999;">Rejected</span>';
+
+      // Send reject request to background
+      await chrome.runtime.sendMessage({
+        type: 'rejectSuggestion',
+        docId: this.currentDocId,
+        tabId: this.currentTabId,
+        suggestion: suggestion
+      });
+    } catch (error) {
+      console.error('Error rejecting suggestion:', error);
+    }
+  }
+
+  discussSuggestion(index) {
+    const suggestion = this.suggestions[index];
+    const prompt = `I'd like to discuss this suggestion:
+Original: "${suggestion.original_text}"
+Suggested: "${suggestion.suggested_text}"
+Category: ${suggestion.category}
+Explanation: ${suggestion.explanation}
+
+Can you explain more about why this change would improve the document?`;
+
+    this.chatInput.value = prompt;
+    this.autoResizeInput();
+    this.chatInput.focus();
+
+    // Scroll to chat
+    this.chatMessages.scrollIntoView({ behavior: 'smooth' });
+  }
+
+  async acceptAll() {
+    const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected)');
+    for (const card of pendingCards) {
+      const index = parseInt(card.dataset.index);
+      await this.acceptSuggestion(index);
+    }
+  }
+
+  async rejectAll() {
+    const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected)');
+    for (const card of pendingCards) {
+      const index = parseInt(card.dataset.index);
+      await this.rejectSuggestion(index);
+    }
+  }
+
+  async authenticate() {
+    try {
+      const response = await chrome.runtime.sendMessage({ type: 'authenticate' });
+      if (response.success) {
+        this.showView('main');
+      } else {
+        this.showError(response.error || 'Authentication failed');
+      }
+    } catch (error) {
+      this.showError('Authentication failed: ' + error.message);
+    }
+  }
+
+  showError(message) {
+    this.errorMessage.textContent = message;
+    this.showView('error');
+  }
+
+  openOptions() {
+    chrome.runtime.openOptionsPage();
+  }
+
+  // Chat methods
+  autoResizeInput() {
+    this.chatInput.style.height = 'auto';
+    this.chatInput.style.height = Math.min(this.chatInput.scrollHeight, 100) + 'px';
+  }
+
+  async loadChatHistory() {
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: 'getChatHistory',
+        docId: this.currentDocId,
+        tabId: this.currentTabId
+      });
+
+      if (response.history && response.history.length > 0) {
+        // Clear welcome message
+        this.chatMessages.innerHTML = '';
+
+        // Display history
+        response.history.forEach(msg => {
+          this.addMessageToUI(msg.role, msg.content);
+        });
+      }
+    } catch (error) {
+      console.error('Error loading chat history:', error);
+    }
+  }
+
+  async sendMessage() {
+    const message = this.chatInput.value.trim();
+    if (!message) return;
+
+    // Save selection before clearing
+    const selectionForMessage = this.currentSelection;
+
+    // Build the full message with selection context if present
+    let fullMessage = message;
+    if (selectionForMessage) {
+      fullMessage = `Regarding this selected text from the document:\n"${selectionForMessage}"\n\n${message}`;
+    }
+
+    // Clear input and selection
+    this.chatInput.value = '';
+    this.autoResizeInput();
+    this.clearSelection();
+
+    // Remove welcome message if present
+    const welcome = this.chatMessages.querySelector('.chat-welcome');
+    if (welcome) welcome.remove();
+
+    // Add user message to UI with selection context if present
+    if (selectionForMessage) {
+      const truncatedSelection = selectionForMessage.length > 50
+        ? selectionForMessage.substring(0, 50) + '...'
+        : selectionForMessage;
+      this.addMessageToUI('user', message, `Re: "${truncatedSelection}"`);
+    } else {
+      this.addMessageToUI('user', message);
+    }
+
+    // Add loading indicator
+    const loadingEl = this.addLoadingIndicator();
+
+    try {
+      this.sendBtn.disabled = true;
+
+      // Send message to background (with full context)
+      const response = await chrome.runtime.sendMessage({
+        type: 'sendChatMessage',
+        docId: this.currentDocId,
+        tabId: this.currentTabId,
+        message: fullMessage,
+        suggestions: this.suggestions
+      });
+
+      // Remove loading indicator
+      loadingEl.remove();
+
+      if (response.error) {
+        throw new Error(response.error);
+      }
+
+      // Add assistant response to UI
+      this.addMessageToUI('assistant', response.reply);
+    } catch (error) {
+      loadingEl.remove();
+      console.error('Error sending message:', error);
+      this.addMessageToUI('assistant', `Sorry, I encountered an error: ${error.message}`);
+    } finally {
+      this.sendBtn.disabled = false;
+    }
+  }
+
+  addMessageToUI(role, content, selectionContext = null) {
+    const msgEl = document.createElement('div');
+    msgEl.className = `chat-message ${role}`;
+
+    let contextHtml = '';
+    if (selectionContext) {
+      contextHtml = `<div class="chat-message-context">${this.escapeHtml(selectionContext)}</div>`;
+    }
+
+    msgEl.innerHTML = `
+      <div class="chat-message-sender">${role === 'user' ? 'You' : 'Claude'}</div>
+      ${contextHtml}
+      <div class="chat-message-content">${this.escapeHtml(content)}</div>
+    `;
+    this.chatMessages.appendChild(msgEl);
+    this.chatMessages.scrollTop = this.chatMessages.scrollHeight;
+    return msgEl;
+  }
+
+  addLoadingIndicator() {
+    const msgEl = document.createElement('div');
+    msgEl.className = 'chat-message assistant loading';
+    msgEl.innerHTML = `
+      <div class="chat-message-sender">Claude</div>
+      <div class="chat-message-content">
+        <div class="typing-indicator">
+          <span></span>
+          <span></span>
+          <span></span>
+        </div>
+      </div>
+    `;
+    this.chatMessages.appendChild(msgEl);
+    this.chatMessages.scrollTop = this.chatMessages.scrollHeight;
+    return msgEl;
+  }
+
+  async clearChat() {
+    try {
+      await chrome.runtime.sendMessage({
+        type: 'clearChatHistory',
+        docId: this.currentDocId,
+        tabId: this.currentTabId
+      });
+
+      // Reset UI
+      this.chatMessages.innerHTML = `
+        <div class="chat-welcome">
+          <p>Ask questions about your document or discuss suggestions with Claude.</p>
+        </div>
+      `;
+    } catch (error) {
+      console.error('Error clearing chat:', error);
+    }
+  }
+
+  // Selection methods
+  async getSelection() {
+    try {
+      let selectedText = '';
+
+      // Method 1: Try reading clipboard directly (most reliable for Google Docs)
+      // The sidebar has extension privileges with clipboardRead permission
+      try {
+        selectedText = await navigator.clipboard.readText();
+      } catch (clipboardError) {
+        console.log('Clipboard read failed:', clipboardError.message);
+      }
+
+      // Method 2: Fall back to content script if clipboard is empty
+      if (!selectedText) {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tab) {
+          try {
+            const response = await chrome.tabs.sendMessage(tab.id, { type: 'getSelectedText' });
+            if (response?.selectedText) {
+              selectedText = response.selectedText;
+            }
+          } catch (e) {
+            console.log('Content script fallback failed:', e.message);
+          }
+        }
+      }
+
+      if (selectedText) {
+        this.currentSelection = selectedText;
+        this.showSelectionPreview(selectedText);
+        this.getSelectionBtn.classList.add('active');
+
+        // Focus the input so user can type their question
+        this.chatInput.focus();
+        if (!this.chatInput.value.trim()) {
+          this.chatInput.placeholder = 'Ask about this selection...';
+        }
+      } else {
+        // No selection found
+        this.showNoSelectionMessage();
+      }
+    } catch (error) {
+      console.error('Error getting selection:', error);
+      this.showNoSelectionMessage();
+    }
+  }
+
+  showSelectionPreview(text) {
+    // Truncate if too long
+    const displayText = text.length > 100 ? text.substring(0, 100) + '...' : text;
+    this.selectionText.textContent = displayText;
+    this.selectionText.title = text; // Show full text on hover
+    this.selectionPreview.classList.remove('hidden');
+  }
+
+  showNoSelectionMessage() {
+    // Temporarily show a message with helpful instructions
+    const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
+    const copyShortcut = isMac ? 'Cmd+C' : 'Ctrl+C';
+
+    this.selectionText.innerHTML = `
+      <strong>Clipboard is empty.</strong><br>
+      <small>1. Select text in your Google Doc<br>
+      2. Press <strong>${copyShortcut}</strong> to copy<br>
+      3. Click this button again</small>
+    `;
+    this.selectionPreview.classList.remove('hidden');
+    this.selectionPreview.style.borderColor = '#f57c00';
+    this.selectionPreview.style.background = '#fff8e1';
+
+    setTimeout(() => {
+      this.clearSelection();
+      this.selectionPreview.style.borderColor = '';
+      this.selectionPreview.style.background = '';
+    }, 6000);
+  }
+
+  clearSelection() {
+    this.currentSelection = '';
+    this.selectionPreview.classList.add('hidden');
+    this.getSelectionBtn.classList.remove('active');
+    this.chatInput.placeholder = 'Type a message...';
+  }
+}
+
+// Initialize sidebar
+document.addEventListener('DOMContentLoaded', () => {
+  new SidebarController();
+});

@@ -1,0 +1,362 @@
+// Content script for Google Docs pages
+// Detects Google Docs and provides document context to the extension
+
+(function() {
+  'use strict';
+
+  // Extract document ID from URL
+  function getDocumentId() {
+    const match = window.location.href.match(/\/document\/d\/([a-zA-Z0-9-_]+)/);
+    return match ? match[1] : null;
+  }
+
+  // Extract tab ID from URL (Google Docs tabs feature)
+  // URL format: /document/d/{docId}/edit?tab=t.{tabId}
+  function getTabId() {
+    const url = new URL(window.location.href);
+    const tabParam = url.searchParams.get('tab');
+    // Tab param format is "t.0", "t.1", etc. - extract the full value
+    return tabParam || null;
+  }
+
+  // Get the current tab name from the UI (if available)
+  function getTabName() {
+    // Try to get the active tab name from the tab bar
+    const activeTab = document.querySelector('.docs-tab-active .docs-tab-label');
+    if (activeTab) {
+      return activeTab.textContent.trim();
+    }
+    // Fallback: check for tab name in the tab button itself
+    const tabButton = document.querySelector('[aria-selected="true"][role="tab"]');
+    if (tabButton) {
+      return tabButton.textContent.trim();
+    }
+    return null;
+  }
+
+  // Get document title from page
+  function getDocumentTitle() {
+    // Try to get title from the document name element
+    const titleElement = document.querySelector('.docs-title-input');
+    if (titleElement) {
+      return titleElement.value || titleElement.textContent;
+    }
+
+    // Fallback to page title
+    return document.title.replace(' - Google Docs', '').trim();
+  }
+
+  // Check if we're in editing mode
+  function isEditingMode() {
+    return document.querySelector('.kix-appview-editor') !== null;
+  }
+
+  // Send document info to background script
+  function notifyDocumentDetected() {
+    const docId = getDocumentId();
+    if (!docId) return;
+
+    chrome.runtime.sendMessage({
+      type: 'documentDetected',
+      data: {
+        docId: docId,
+        title: getDocumentTitle(),
+        url: window.location.href,
+        isEditing: isEditingMode(),
+        tabId: getTabId(),
+        tabName: getTabName()
+      }
+    }).catch(() => {
+      // Extension context may not be ready, ignore errors
+    });
+  }
+
+  // Store the last known selection
+  let lastSelection = '';
+  let lastClipboardSelection = '';
+
+  // Check if there's a visible selection in Google Docs
+  function hasVisibleSelection() {
+    // Google Docs shows selection with these overlay elements
+    const selectionOverlays = document.querySelectorAll('.kix-selection-overlay');
+    return selectionOverlays.length > 0;
+  }
+
+  // Try to extract selected text from Google Docs internal elements
+  function getSelectionFromDocsElements() {
+    try {
+      // Google Docs renders text in specific elements
+      // When text is selected, the selection is indicated by .kix-selection-overlay
+      // but the text itself is in .kix-lineview elements
+
+      // Method: Find the active selection region and extract text near it
+      const selectionOverlays = document.querySelectorAll('.kix-selection-overlay');
+      if (selectionOverlays.length === 0) return '';
+
+      // Get bounding rect of selection
+      const selectionRects = [];
+      selectionOverlays.forEach(overlay => {
+        const rect = overlay.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          selectionRects.push(rect);
+        }
+      });
+
+      if (selectionRects.length === 0) return '';
+
+      // Find text nodes that intersect with selection rectangles
+      const textElements = document.querySelectorAll('.kix-wordhtmlgenerator-word-node');
+      let selectedText = '';
+
+      textElements.forEach(elem => {
+        const elemRect = elem.getBoundingClientRect();
+        // Check if this element intersects any selection rectangle
+        for (const selRect of selectionRects) {
+          if (rectsIntersect(elemRect, selRect)) {
+            selectedText += elem.textContent;
+            break;
+          }
+        }
+      });
+
+      return selectedText.trim();
+    } catch (e) {
+      console.error('Error extracting from Docs elements:', e);
+      return '';
+    }
+  }
+
+  // Check if two rectangles intersect
+  function rectsIntersect(r1, r2) {
+    return !(r2.left > r1.right ||
+             r2.right < r1.left ||
+             r2.top > r1.bottom ||
+             r2.bottom < r1.top);
+  }
+
+  // Get selected text using multiple methods
+  function getSelectedText() {
+    // Method 1: Try standard selection API (works in some cases)
+    const selection = window.getSelection();
+    if (selection && selection.toString().trim()) {
+      return selection.toString().trim();
+    }
+
+    // Method 2: Try to extract from Google Docs elements
+    const docsSelection = getSelectionFromDocsElements();
+    if (docsSelection) {
+      return docsSelection;
+    }
+
+    // Method 3: Return last clipboard selection if we have one and there's a visible selection
+    if (lastClipboardSelection && hasVisibleSelection()) {
+      return lastClipboardSelection;
+    }
+
+    // Method 4: Return last known selection if there's still a visible selection
+    if (lastSelection && hasVisibleSelection()) {
+      return lastSelection;
+    }
+
+    return '';
+  }
+
+  // Use clipboard to capture selection (most reliable for Google Docs)
+  async function captureSelectionViaClipboard() {
+    try {
+      // Check if there's a visible selection first
+      if (!hasVisibleSelection()) {
+        return null;
+      }
+
+      // Save current clipboard content
+      let originalClipboard = '';
+      try {
+        originalClipboard = await navigator.clipboard.readText();
+      } catch (e) {
+        // Can't read clipboard, that's okay
+      }
+
+      // Trigger copy command
+      document.execCommand('copy');
+
+      // Small delay to let the copy complete
+      await new Promise(resolve => setTimeout(resolve, 50));
+
+      // Read the new clipboard content
+      try {
+        const newClipboard = await navigator.clipboard.readText();
+        if (newClipboard && newClipboard !== originalClipboard) {
+          lastClipboardSelection = newClipboard.trim();
+          lastSelection = lastClipboardSelection;
+          return lastClipboardSelection;
+        }
+      } catch (e) {
+        console.log('Could not read clipboard:', e);
+      }
+
+      return null;
+    } catch (e) {
+      console.error('Error capturing selection via clipboard:', e);
+      return null;
+    }
+  }
+
+  // Listen for copy events to capture selected text
+  document.addEventListener('copy', (e) => {
+    // When user copies, we can grab the selection
+    setTimeout(async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text && text.trim()) {
+          lastClipboardSelection = text.trim();
+          lastSelection = lastClipboardSelection;
+        }
+      } catch (err) {
+        // Fallback to standard selection
+        const selection = window.getSelection();
+        if (selection && selection.toString().trim()) {
+          lastSelection = selection.toString().trim();
+        }
+      }
+    }, 50);
+  });
+
+  // Track selection changes
+  document.addEventListener('selectionchange', () => {
+    const selection = window.getSelection();
+    if (selection && selection.toString().trim()) {
+      lastSelection = selection.toString().trim();
+    }
+  });
+
+  // Capture on mouseup with delay
+  document.addEventListener('mouseup', () => {
+    setTimeout(() => {
+      // Check for standard selection
+      const selection = window.getSelection();
+      if (selection && selection.toString().trim()) {
+        lastSelection = selection.toString().trim();
+      }
+      // If there's a visible selection but no text from getSelection,
+      // the lastClipboardSelection might still be valid
+    }, 150);
+  });
+
+  // Listen for keyboard selection (shift+arrow keys)
+  document.addEventListener('keyup', (e) => {
+    if (e.shiftKey) {
+      setTimeout(() => {
+        const selection = window.getSelection();
+        if (selection && selection.toString().trim()) {
+          lastSelection = selection.toString().trim();
+        }
+      }, 150);
+    }
+  });
+
+  // Listen for messages from popup/background
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.type === 'getDocumentInfo') {
+      sendResponse({
+        docId: getDocumentId(),
+        title: getDocumentTitle(),
+        url: window.location.href,
+        isEditing: isEditingMode(),
+        tabId: getTabId(),
+        tabName: getTabName()
+      });
+      return true;
+    }
+
+    if (message.type === 'getSelectedText') {
+      // Handle async clipboard capture
+      (async () => {
+        // First try the clipboard capture method (most reliable for Google Docs)
+        let selectedText = await captureSelectionViaClipboard();
+
+        // Fall back to standard methods
+        if (!selectedText) {
+          selectedText = getSelectedText();
+        }
+
+        // Final fallback to last known selection
+        if (!selectedText && lastSelection && hasVisibleSelection()) {
+          selectedText = lastSelection;
+        }
+
+        sendResponse({
+          selectedText: selectedText || '',
+          hasSelection: !!selectedText,
+          method: selectedText === lastClipboardSelection ? 'clipboard' : 'selection'
+        });
+      })();
+      return true; // Keep the message channel open for async response
+    }
+
+    if (message.type === 'scrollToText') {
+      // Attempt to scroll to and highlight specific text in the document
+      scrollToText(message.text);
+      sendResponse({ success: true });
+      return true;
+    }
+  });
+
+  // Scroll to specific text in the document (best effort)
+  function scrollToText(searchText) {
+    if (!searchText) return;
+
+    // Use browser's find functionality as a workaround
+    // Google Docs uses canvas rendering, so direct text selection is limited
+    if (window.find) {
+      window.find(searchText, false, false, true);
+    }
+  }
+
+  // Observe for document ready state
+  function waitForDocument() {
+    // Check if editor is loaded
+    const editor = document.querySelector('.kix-appview-editor');
+    if (editor) {
+      notifyDocumentDetected();
+      return;
+    }
+
+    // Use MutationObserver to wait for editor
+    const observer = new MutationObserver((mutations, obs) => {
+      const editor = document.querySelector('.kix-appview-editor');
+      if (editor) {
+        obs.disconnect();
+        notifyDocumentDetected();
+      }
+    });
+
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true
+    });
+
+    // Timeout after 10 seconds
+    setTimeout(() => {
+      observer.disconnect();
+      // Still notify even if editor not found
+      notifyDocumentDetected();
+    }, 10000);
+  }
+
+  // Initialize
+  if (document.readyState === 'complete') {
+    waitForDocument();
+  } else {
+    window.addEventListener('load', waitForDocument);
+  }
+
+  // Also notify on URL changes (for SPA navigation)
+  let lastUrl = window.location.href;
+  new MutationObserver(() => {
+    if (window.location.href !== lastUrl) {
+      lastUrl = window.location.href;
+      waitForDocument();
+    }
+  }).observe(document, { subtree: true, childList: true });
+})();

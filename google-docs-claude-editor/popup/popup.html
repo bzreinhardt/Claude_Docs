@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Claude Docs Editor</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Claude Docs Editor</h1>
+      <div id="doc-status" class="status"></div>
+    </header>
+
+    <main>
+      <!-- Not on Google Docs -->
+      <div id="not-docs-view" class="view">
+        <p class="message">Open a Google Doc to get started</p>
+      </div>
+
+      <!-- Main view when on Google Docs -->
+      <div id="main-view" class="view hidden">
+        <div id="doc-info">
+          <p class="doc-title"></p>
+        </div>
+
+        <div id="action-section">
+          <button id="get-suggestions-btn" class="primary-btn">
+            Get Suggestions from Claude
+          </button>
+          <div id="progress-section" class="hidden">
+            <div class="progress-bar">
+              <div class="progress-fill"></div>
+            </div>
+            <p class="progress-text">Analyzing document...</p>
+          </div>
+        </div>
+
+        <!-- Suggestions List -->
+        <div id="suggestions-section" class="hidden">
+          <div class="suggestions-header">
+            <h2>Suggestions <span id="suggestion-count"></span></h2>
+            <div class="bulk-actions">
+              <button id="accept-all-btn" class="small-btn">Accept All</button>
+              <button id="reject-all-btn" class="small-btn secondary">Reject All</button>
+            </div>
+          </div>
+          <div id="suggestions-list"></div>
+        </div>
+
+        <!-- No suggestions state -->
+        <div id="no-suggestions" class="hidden">
+          <p class="message success">Document looks great! No suggestions.</p>
+        </div>
+      </div>
+
+      <!-- Error view -->
+      <div id="error-view" class="view hidden">
+        <p class="error-message"></p>
+        <button id="retry-btn" class="primary-btn">Retry</button>
+      </div>
+
+      <!-- Auth required view -->
+      <div id="auth-view" class="view hidden">
+        <p class="message">Please sign in with Google to continue</p>
+        <button id="auth-btn" class="primary-btn">Sign in with Google</button>
+      </div>
+
+      <!-- API key required view -->
+      <div id="apikey-view" class="view hidden">
+        <p class="message">Please configure your Anthropic API key</p>
+        <button id="open-options-btn" class="primary-btn">Open Settings</button>
+      </div>
+    </main>
+
+    <footer>
+      <a href="#" id="settings-link">Settings</a>
+    </footer>
+  </div>
+
+  <script src="popup.js" type="module"></script>
+</body>
+</html>

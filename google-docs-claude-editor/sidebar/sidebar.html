@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Claude Docs Editor</title>
+  <link rel="stylesheet" href="sidebar.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="header-main">
+        <h1>Claude Docs Editor</h1>
+        <button id="settings-btn" class="icon-btn" title="Settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+      <div id="doc-status" class="status"></div>
+    </header>
+
+    <main>
+      <!-- Not on Google Docs -->
+      <div id="not-docs-view" class="view">
+        <p class="message">Open a Google Doc to get started</p>
+      </div>
+
+      <!-- Main view when on Google Docs -->
+      <div id="main-view" class="view hidden">
+        <div id="doc-info">
+          <p class="doc-title"></p>
+        </div>
+
+        <!-- Suggestions Section -->
+        <div class="panel suggestions-panel">
+          <div class="panel-header" id="suggestions-header">
+            <h2>Suggestions <span id="suggestion-count"></span></h2>
+            <button id="toggle-suggestions-btn" class="icon-btn" title="Toggle suggestions">
+              <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+          </div>
+
+          <div id="suggestions-content" class="panel-content">
+            <div id="action-section">
+              <button id="get-suggestions-btn" class="primary-btn">
+                Get Suggestions from Claude
+              </button>
+              <div id="progress-section" class="hidden">
+                <div class="progress-bar">
+                  <div class="progress-fill"></div>
+                </div>
+                <p class="progress-text">Analyzing document...</p>
+              </div>
+            </div>
+
+            <div id="suggestions-section" class="hidden">
+              <div class="suggestions-header">
+                <div class="bulk-actions">
+                  <button id="accept-all-btn" class="small-btn">Accept All</button>
+                  <button id="reject-all-btn" class="small-btn secondary">Reject All</button>
+                </div>
+              </div>
+              <div id="suggestions-list"></div>
+            </div>
+
+            <div id="no-suggestions" class="hidden">
+              <p class="message success">Document looks great! No suggestions.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Resize Handle -->
+        <div id="resize-handle" class="resize-handle">
+          <div class="resize-line"></div>
+        </div>
+
+        <!-- Chat Section -->
+        <div class="panel chat-panel">
+          <div class="panel-header">
+            <h2>Chat</h2>
+            <button id="clear-chat-btn" class="icon-btn" title="Clear chat">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+              </svg>
+            </button>
+          </div>
+
+          <div id="chat-messages" class="chat-messages">
+            <div class="chat-welcome">
+              <p>Ask questions about your document or discuss suggestions with Claude.</p>
+            </div>
+          </div>
+
+          <div class="chat-input-area">
+            <div class="chat-input-row">
+              <button id="get-selection-btn" class="selection-btn" title="Ask about selected text">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M4 7V4h16v3"></path>
+                  <path d="M9 20h6"></path>
+                  <path d="M12 4v16"></path>
+                </svg>
+              </button>
+              <textarea id="chat-input" placeholder="Type a message..." rows="1"></textarea>
+              <button id="send-btn" class="send-btn" title="Send message">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"></path>
+                </svg>
+              </button>
+            </div>
+            <div id="selection-preview" class="selection-preview hidden">
+              <span class="selection-label">Selected:</span>
+              <span id="selection-text" class="selection-text"></span>
+              <button id="clear-selection-btn" class="clear-selection-btn" title="Clear selection">&times;</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Error view -->
+      <div id="error-view" class="view hidden">
+        <p class="error-message"></p>
+        <button id="retry-btn" class="primary-btn">Retry</button>
+      </div>
+
+      <!-- Auth required view -->
+      <div id="auth-view" class="view hidden">
+        <p class="message">Please sign in with Google to continue</p>
+        <button id="auth-btn" class="primary-btn">Sign in with Google</button>
+      </div>
+
+      <!-- API key required view -->
+      <div id="apikey-view" class="view hidden">
+        <p class="message">Please configure your Anthropic API key</p>
+        <button id="open-options-btn" class="primary-btn">Open Settings</button>
+      </div>
+    </main>
+  </div>
+
+  <script src="sidebar.js" type="module"></script>
+</body>
+</html>

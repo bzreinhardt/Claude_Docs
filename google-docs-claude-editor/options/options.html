@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Claude Docs Editor - Settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Claude Docs Editor Settings</h1>
+    </header>
+
+    <main>
+      <section class="settings-section">
+        <h2>Anthropic API Key</h2>
+        <p class="description">
+          Enter your Anthropic API key to enable Claude to review your documents.
+          You can get an API key from <a href="https://console.anthropic.com/" target="_blank">console.anthropic.com</a>
+        </p>
+        <div class="input-group">
+          <input type="password" id="api-key-input" placeholder="sk-ant-api03-...">
+          <button id="toggle-visibility" class="icon-btn" title="Toggle visibility">
+            <span class="eye-icon">👁</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h2>Editing Style</h2>
+        <p class="description">Choose how Claude should approach document editing</p>
+        <div class="radio-group">
+          <label class="radio-option">
+            <input type="radio" name="editing-style" value="balanced" checked>
+            <span class="radio-label">
+              <strong>Balanced</strong>
+              <small>Fix errors and improve clarity while preserving your voice</small>
+            </span>
+          </label>
+          <label class="radio-option">
+            <input type="radio" name="editing-style" value="minimal">
+            <span class="radio-label">
+              <strong>Minimal</strong>
+              <small>Only fix clear errors (grammar, spelling, punctuation)</small>
+            </span>
+          </label>
+          <label class="radio-option">
+            <input type="radio" name="editing-style" value="thorough">
+            <span class="radio-label">
+              <strong>Thorough</strong>
+              <small>Comprehensive editing including style and structure suggestions</small>
+            </span>
+          </label>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h2>Focus Areas</h2>
+        <p class="description">Select which types of improvements Claude should suggest</p>
+        <div class="checkbox-group">
+          <label class="checkbox-option">
+            <input type="checkbox" name="focus" value="grammar" checked>
+            <span>Grammar & Spelling</span>
+          </label>
+          <label class="checkbox-option">
+            <input type="checkbox" name="focus" value="clarity" checked>
+            <span>Clarity & Readability</span>
+          </label>
+          <label class="checkbox-option">
+            <input type="checkbox" name="focus" value="conciseness" checked>
+            <span>Conciseness</span>
+          </label>
+          <label class="checkbox-option">
+            <input type="checkbox" name="focus" value="tone" checked>
+            <span>Tone & Style</span>
+          </label>
+          <label class="checkbox-option">
+            <input type="checkbox" name="focus" value="structure">
+            <span>Structure & Flow</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h2>Google Account</h2>
+        <div id="google-auth-status">
+          <p class="auth-status">
+            <span id="auth-indicator" class="indicator disconnected"></span>
+            <span id="auth-text">Not connected</span>
+          </p>
+        </div>
+        <button id="google-auth-btn" class="secondary-btn">Connect Google Account</button>
+        <button id="google-disconnect-btn" class="secondary-btn danger hidden">Disconnect</button>
+      </section>
+
+      <div class="button-row">
+        <button id="save-btn" class="primary-btn">Save Settings</button>
+      </div>
+
+      <div id="status-message" class="status-message hidden"></div>
+    </main>
+
+    <footer>
+      <p>Claude Docs Editor v1.0.0</p>
+      <p><a href="https://github.com/anthropics/claude-docs-editor" target="_blank">Documentation</a></p>
+    </footer>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>
