@@ -63,6 +63,11 @@ class SidebarController {
     this.selectionText = document.getElementById('selection-text');
     this.clearSelectionBtn = document.getElementById('clear-selection-btn');
     this.currentSelection = '';
+
+    // Instructions elements
+    this.toggleInstructionsBtn = document.getElementById('toggle-instructions-btn');
+    this.instructionsContent = document.getElementById('instructions-content');
+    this.instructionsInput = document.getElementById('instructions-input');
   }
 
   bindEvents() {
@@ -92,10 +97,17 @@ class SidebarController {
     this.getSelectionBtn.addEventListener('click', () => this.getSelection());
     this.clearSelectionBtn.addEventListener('click', () => this.clearSelection());
 
-    // Listen for messages from background
+    // Instructions events
+    this.toggleInstructionsBtn.addEventListener('click', () => this.toggleInstructions());
+    this.instructionsInput.addEventListener('input', () => this.saveInstructions());
+
+    // Listen for messages from background and content script
     chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (message.type === 'progress') {
         this.updateProgress(message.progress, message.text);
+      }
+      if (message.type === 'highlightClicked') {
+        this.scrollToMatchingSuggestion(message.text);
       }
     });
 
@@ -201,8 +213,9 @@ class SidebarController {
 
       this.showView('main');
 
-      // Load chat history
+      // Load chat history and saved instructions
       await this.loadChatHistory();
+      await this.loadInstructions();
     } catch (error) {
       console.error('Error checking tab:', error);
       this.showError('Failed to detect document');
@@ -232,7 +245,8 @@ class SidebarController {
       const response = await chrome.runtime.sendMessage({
         type: 'getSuggestions',
         docId: this.currentDocId,
-        tabId: this.currentTabId
+        tabId: this.currentTabId,
+        instructions: this.instructionsInput.value.trim() || null
       });
 
       if (response.error) {
@@ -298,13 +312,20 @@ class SidebarController {
         <button class="small-btn accept-btn">Accept</button>
         <button class="small-btn reject-btn">Reject</button>
         <button class="small-btn discuss-btn">Discuss</button>
+        <button class="small-btn dismiss-btn secondary" title="Dismiss without changing the document">Dismiss</button>
       </div>
     `;
 
-    // Bind accept/reject/discuss buttons
+    // Click on card body to jump to text in document
+    card.querySelector('.suggestion-content').addEventListener('click', () => this.jumpToSuggestion(index));
+    card.querySelector('.suggestion-content').style.cursor = 'pointer';
+    card.querySelector('.suggestion-content').title = 'Click to jump to this text in the document';
+
+    // Bind accept/reject/discuss/dismiss buttons
     card.querySelector('.accept-btn').addEventListener('click', () => this.acceptSuggestion(index));
     card.querySelector('.reject-btn').addEventListener('click', () => this.rejectSuggestion(index));
     card.querySelector('.discuss-btn').addEventListener('click', () => this.discussSuggestion(index));
+    card.querySelector('.dismiss-btn').addEventListener('click', () => this.dismissSuggestion(index));
 
     return card;
   }
@@ -335,10 +356,21 @@ class SidebarController {
       if (response.error) {
         throw new Error(response.error);
       }
+
+      if (response.alreadyModified) {
+        card.classList.remove('accepted');
+        card.classList.add('modified');
+        card.querySelector('.suggestion-actions').innerHTML =
+          '<span class="modified-label">Already edited by you</span>';
+      }
     } catch (error) {
       console.error('Error accepting suggestion:', error);
       card.classList.remove('accepted');
-      this.showError(`Failed to apply: ${error.message}`);
+      card.classList.add('modified');
+      card.querySelector('.suggestion-actions').innerHTML =
+        `<span class="modified-label">Text was modified</span>
+         <button class="small-btn dismiss-btn secondary">Dismiss</button>`;
+      card.querySelector('.dismiss-btn').addEventListener('click', () => this.dismissSuggestion(index));
     }
   }
 
@@ -351,6 +383,106 @@ class SidebarController {
       card.querySelector('.suggestion-actions').innerHTML = '<span style="color: #999;">Rejected</span>';
 
       // Send reject request to background
+      const response = await chrome.runtime.sendMessage({
+        type: 'rejectSuggestion',
+        docId: this.currentDocId,
+        tabId: this.currentTabId,
+        suggestion: suggestion
+      });
+
+      if (response.alreadyModified) {
+        card.classList.remove('rejected');
+        card.classList.add('modified');
+        card.querySelector('.suggestion-actions').innerHTML =
+          '<span class="modified-label">Already edited by you</span>';
+      }
+    } catch (error) {
+      console.error('Error rejecting suggestion:', error);
+    }
+  }
+
+  scrollToMatchingSuggestion(clickedText) {
+    if (!clickedText || !this.suggestions.length) return;
+
+    const clickedLower = clickedText.toLowerCase().trim();
+
+    // Find the best matching suggestion
+    let bestIndex = -1;
+    let bestScore = 0;
+
+    this.suggestions.forEach((suggestion, index) => {
+      const originalLower = (suggestion.original_text || '').toLowerCase().trim();
+      if (!originalLower) return;
+
+      // Exact match
+      if (originalLower === clickedLower) {
+        if (bestScore < 3) { bestScore = 3; bestIndex = index; }
+        return;
+      }
+
+      // One contains the other
+      if (originalLower.includes(clickedLower) || clickedLower.includes(originalLower)) {
+        if (bestScore < 2) { bestScore = 2; bestIndex = index; }
+        return;
+      }
+
+      // Significant overlap (share words)
+      const clickedWords = new Set(clickedLower.split(/\s+/));
+      const originalWords = originalLower.split(/\s+/);
+      const overlap = originalWords.filter(w => clickedWords.has(w)).length;
+      if (overlap >= 2 && overlap / originalWords.length > 0.5) {
+        if (bestScore < 1) { bestScore = 1; bestIndex = index; }
+      }
+    });
+
+    if (bestIndex === -1) return;
+
+    const card = this.suggestionsList.querySelector(`[data-index="${bestIndex}"]`);
+    if (!card) return;
+
+    // Make sure suggestions panel is visible
+    if (this.suggestionsPanel.classList.contains('collapsed')) {
+      this.toggleSuggestions();
+    }
+
+    // Scroll card into view and flash it
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+    // Remove previous focus
+    this.suggestionsList.querySelectorAll('.suggestion-card.focused').forEach(c => c.classList.remove('focused'));
+
+    card.classList.add('focused');
+    setTimeout(() => card.classList.remove('focused'), 2000);
+  }
+
+  async jumpToSuggestion(index) {
+    const suggestion = this.suggestions[index];
+    if (!suggestion?.original_text) return;
+
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab) {
+        await chrome.tabs.sendMessage(tab.id, {
+          type: 'scrollToText',
+          text: suggestion.original_text
+        });
+      }
+    } catch (error) {
+      console.error('Error jumping to suggestion:', error);
+    }
+  }
+
+  async dismissSuggestion(index) {
+    const suggestion = this.suggestions[index];
+    const card = this.suggestionsList.querySelector(`[data-index="${index}"]`);
+    if (!card) return;
+
+    card.classList.add('dismissed');
+    card.querySelector('.suggestion-actions').innerHTML =
+      '<span class="modified-label">Dismissed</span>';
+
+    // Remove highlight from document
+    try {
       await chrome.runtime.sendMessage({
         type: 'rejectSuggestion',
         docId: this.currentDocId,
@@ -358,7 +490,7 @@ class SidebarController {
         suggestion: suggestion
       });
     } catch (error) {
-      console.error('Error rejecting suggestion:', error);
+      console.error('Error removing highlight on dismiss:', error);
     }
   }
 
@@ -381,7 +513,7 @@ Can you explain more about why this change would improve the document?`;
   }
 
   async acceptAll() {
-    const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected)');
+    const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected):not(.modified):not(.dismissed)');
     for (const card of pendingCards) {
       const index = parseInt(card.dataset.index);
       await this.acceptSuggestion(index);
@@ -389,7 +521,7 @@ Can you explain more about why this change would improve the document?`;
   }
 
   async rejectAll() {
-    const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected)');
+    const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected):not(.modified):not(.dismissed)');
     for (const card of pendingCards) {
       const index = parseInt(card.dataset.index);
       await this.rejectSuggestion(index);
@@ -455,8 +587,12 @@ Can you explain more about why this change would improve the document?`;
 
     // Build the full message with selection context if present
     let fullMessage = message;
+    let useWholeDoc = false;
     if (selectionForMessage) {
       fullMessage = `Regarding this selected text from the document:\n"${selectionForMessage}"\n\n${message}`;
+    } else {
+      // No selection - will use whole document as context
+      useWholeDoc = true;
     }
 
     // Clear input and selection
@@ -475,7 +611,7 @@ Can you explain more about why this change would improve the document?`;
         : selectionForMessage;
       this.addMessageToUI('user', message, `Re: "${truncatedSelection}"`);
     } else {
-      this.addMessageToUI('user', message);
+      this.addMessageToUI('user', message, 'Context: Entire document');
     }
 
     // Add loading indicator
@@ -490,7 +626,9 @@ Can you explain more about why this change would improve the document?`;
         docId: this.currentDocId,
         tabId: this.currentTabId,
         message: fullMessage,
-        suggestions: this.suggestions
+        suggestions: this.suggestions,
+        useWholeDoc: useWholeDoc,
+        instructions: this.instructionsInput.value.trim() || null
       });
 
       // Remove loading indicator
@@ -650,6 +788,33 @@ Can you explain more about why this change would improve the document?`;
     this.selectionPreview.classList.add('hidden');
     this.getSelectionBtn.classList.remove('active');
     this.chatInput.placeholder = 'Type a message...';
+  }
+
+  // Instructions methods
+  toggleInstructions() {
+    const isHidden = this.instructionsContent.classList.toggle('hidden');
+    this.toggleInstructionsBtn.classList.toggle('active', !isHidden);
+    if (!isHidden) {
+      this.instructionsInput.focus();
+    }
+  }
+
+  async saveInstructions() {
+    if (!this.currentDocId) return;
+    const key = `instructions_${this.currentDocId}`;
+    await chrome.storage.local.set({ [key]: this.instructionsInput.value });
+  }
+
+  async loadInstructions() {
+    if (!this.currentDocId) return;
+    const key = `instructions_${this.currentDocId}`;
+    const result = await chrome.storage.local.get(key);
+    const saved = result[key] || '';
+    this.instructionsInput.value = saved;
+    if (saved) {
+      this.instructionsContent.classList.remove('hidden');
+      this.toggleInstructionsBtn.classList.add('active');
+    }
   }
 }
 

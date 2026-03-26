@@ -29,25 +29,46 @@ export class GoogleDocsAPI {
       return cached;
     }
 
+    // Try silent (non-interactive) auth first - works if user already granted consent
+    // and their Google session is still active
+    try {
+      const silentToken = await this._launchAuthFlow(false);
+      if (silentToken) return silentToken;
+    } catch (e) {
+      // Silent auth failed, fall through to interactive
+    }
+
     if (!interactive) {
       throw new Error('No cached token and interactive mode disabled');
     }
 
-    // Build the OAuth URL
+    return this._launchAuthFlow(true);
+  }
+
+  /**
+   * Launch the OAuth flow
+   * @param {boolean} interactive - Whether to show UI
+   */
+  async _launchAuthFlow(interactive) {
     const redirectUrl = chrome.identity.getRedirectURL();
-    const authParams = new URLSearchParams({
+    const params = {
       client_id: OAUTH_CONFIG.clientId,
       redirect_uri: redirectUrl,
       response_type: 'token',
-      scope: OAUTH_CONFIG.scopes.join(' '),
-      prompt: 'consent'
-    });
+      scope: OAUTH_CONFIG.scopes.join(' ')
+    };
 
+    // Only force consent on first-ever interactive auth (no prompt param = auto-approve if already consented)
+    if (!interactive) {
+      params.prompt = 'none';
+    }
+
+    const authParams = new URLSearchParams(params);
     const authUrl = `${OAUTH_CONFIG.authUrl}?${authParams.toString()}`;
 
     return new Promise((resolve, reject) => {
       chrome.identity.launchWebAuthFlow(
-        { url: authUrl, interactive: true },
+        { url: authUrl, interactive },
         (responseUrl) => {
           if (chrome.runtime.lastError) {
             reject(new Error(chrome.runtime.lastError.message));
@@ -95,12 +116,21 @@ export class GoogleDocsAPI {
       'googleTokenTime'
     ]);
 
-    // Token expires in 1 hour, use 50 minutes to be safe
-    const TOKEN_LIFETIME = 50 * 60 * 1000;
+    // Token expires in 1 hour, use 55 minutes to be safe.
+    // If expired, we'll try silent re-auth before prompting the user.
+    const TOKEN_LIFETIME = 55 * 60 * 1000;
     if (googleAccessToken && googleTokenTime && (Date.now() - googleTokenTime < TOKEN_LIFETIME)) {
       return googleAccessToken;
     }
     return null;
+  }
+
+  /**
+   * Clear cached token without revoking the Google grant
+   */
+  async _clearCachedToken() {
+    await chrome.storage.local.remove(['googleAccessToken', 'googleTokenTime']);
+    this.accessToken = null;
   }
 
   /**
@@ -155,8 +185,8 @@ export class GoogleDocsAPI {
     });
 
     if (response.status === 401) {
-      // Token expired, try to refresh
-      await this.revokeToken();
+      // Token expired - clear local cache (don't revoke the grant) and re-authenticate
+      await this._clearCachedToken();
       await this.authenticate();
 
       // Retry the request

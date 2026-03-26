@@ -310,6 +310,174 @@ export class DocumentParser {
   }
 
   /**
+   * Find approximate position of text using context, even if the original text has changed.
+   * Returns the range of text between context_before and context_after.
+   */
+  findApproximatePosition(contextBefore, contextAfter) {
+    if (!contextBefore && !contextAfter) return null;
+
+    const textLower = this.textContent.toLowerCase();
+
+    // Strategy 1: Find context_before followed by context_after with some text between
+    if (contextBefore && contextAfter) {
+      const beforeLower = contextBefore.toLowerCase();
+      const afterLower = contextAfter.toLowerCase();
+      let searchPos = 0;
+
+      while (true) {
+        const beforeIdx = textLower.indexOf(beforeLower, searchPos);
+        if (beforeIdx === -1) break;
+
+        const contentStart = beforeIdx + contextBefore.length;
+        // Look for context_after within a reasonable range (up to 500 chars)
+        const searchEnd = Math.min(contentStart + 500, textLower.length);
+        const afterIdx = textLower.indexOf(afterLower, contentStart);
+
+        if (afterIdx !== -1 && afterIdx <= searchEnd) {
+          return this.getDocumentRange(contentStart, afterIdx);
+        }
+        searchPos = beforeIdx + 1;
+      }
+    }
+
+    // Strategy 2: Use just context_before to find the general area
+    if (contextBefore) {
+      const beforeLower = contextBefore.toLowerCase();
+      const beforeIdx = textLower.indexOf(beforeLower);
+      if (beforeIdx !== -1) {
+        const contentStart = beforeIdx + contextBefore.length;
+        // Return a range covering the next ~100 chars (rough area)
+        const contentEnd = Math.min(contentStart + 100, this.textContent.length);
+        return this.getDocumentRange(contentStart, contentEnd);
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Find all text ranges in the document body that have a specific background highlight color.
+   * Scans the raw Google Docs JSON structure for matching textStyle.backgroundColor.
+   * @param {Object} body - The document body from the Google Docs API response
+   * @param {Object} highlightColor - The RGB color to match, e.g. { red: 1, green: 0.95, blue: 0.6 }
+   * @param {number} tolerance - Tolerance for color comparison (default 0.02)
+   * @returns {Array<{startIndex: number, endIndex: number, text: string}>}
+   */
+  static findHighlightedRanges(body, highlightColor, tolerance = 0.02) {
+    const ranges = [];
+    if (!body?.content) return ranges;
+
+    function colorsMatch(c1, c2) {
+      if (!c1 || !c2) return false;
+      return Math.abs((c1.red || 0) - (c2.red || 0)) < tolerance &&
+             Math.abs((c1.green || 0) - (c2.green || 0)) < tolerance &&
+             Math.abs((c1.blue || 0) - (c2.blue || 0)) < tolerance;
+    }
+
+    function scanElements(elements) {
+      if (!elements) return;
+      for (const element of elements) {
+        if (element.paragraph?.elements) {
+          for (const el of element.paragraph.elements) {
+            if (el.textRun) {
+              const bg = el.textRun.textStyle?.backgroundColor?.color?.rgbColor;
+              if (bg && colorsMatch(bg, highlightColor)) {
+                ranges.push({
+                  startIndex: el.startIndex,
+                  endIndex: el.endIndex,
+                  text: el.textRun.content || ''
+                });
+              }
+            }
+          }
+        } else if (element.table?.tableRows) {
+          for (const row of element.table.tableRows) {
+            if (!row.tableCells) continue;
+            for (const cell of row.tableCells) {
+              if (cell.content) scanElements(cell.content);
+            }
+          }
+        }
+      }
+    }
+
+    scanElements(body.content);
+
+    // Merge adjacent/overlapping ranges (highlights on consecutive runs)
+    ranges.sort((a, b) => a.startIndex - b.startIndex);
+    const merged = [];
+    for (const range of ranges) {
+      const last = merged[merged.length - 1];
+      if (last && range.startIndex <= last.endIndex) {
+        last.endIndex = Math.max(last.endIndex, range.endIndex);
+        last.text += range.text;
+      } else {
+        merged.push({ ...range });
+      }
+    }
+
+    return merged;
+  }
+
+  /**
+   * Find the highlighted range that best matches a suggestion, using context and original position.
+   * @param {Array} highlightedRanges - From findHighlightedRanges()
+   * @param {Object} suggestion - The suggestion with original_text, context_before, context_after, position
+   * @returns {Object|null} The best matching range { startIndex, endIndex } or null
+   */
+  findBestHighlightMatch(highlightedRanges, suggestion) {
+    if (!highlightedRanges || highlightedRanges.length === 0) return null;
+
+    // Strategy 1: If the original text exactly matches a highlighted range's text, use it
+    for (const range of highlightedRanges) {
+      if (range.text.trim() === suggestion.original_text?.trim()) {
+        return { startIndex: range.startIndex, endIndex: range.endIndex };
+      }
+    }
+
+    // Strategy 2: Find the highlighted range closest to where we expect it based on context
+    const approxPos = this.findApproximatePosition(
+      suggestion.context_before,
+      suggestion.context_after
+    );
+
+    if (approxPos) {
+      let bestRange = null;
+      let bestDist = Infinity;
+      for (const range of highlightedRanges) {
+        const dist = Math.abs(range.startIndex - approxPos.startIndex);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestRange = range;
+        }
+      }
+      // Only use if reasonably close (within 200 chars)
+      if (bestRange && bestDist < 200) {
+        return { startIndex: bestRange.startIndex, endIndex: bestRange.endIndex };
+      }
+    }
+
+    // Strategy 3: Use the original position to find the closest highlighted range
+    if (suggestion.position) {
+      let bestRange = null;
+      let bestDist = Infinity;
+      for (const range of highlightedRanges) {
+        const dist = Math.abs(range.startIndex - suggestion.position.startIndex);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestRange = range;
+        }
+      }
+      // Allow more drift since edits above may have shifted indices
+      if (bestRange && bestDist < 500) {
+        return { startIndex: bestRange.startIndex, endIndex: bestRange.endIndex };
+      }
+    }
+
+    return null;
+  }
+
+  /**
    * Get document statistics
    */
   getStatistics() {

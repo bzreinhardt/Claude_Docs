@@ -47,7 +47,7 @@ function sendProgress(progress, text) {
  * @param {string} docId - The document ID
  * @param {string|null} tabId - The tab ID (for multi-tab documents)
  */
-async function getSuggestions(docId, tabId = null) {
+async function getSuggestions(docId, tabId = null, instructions = null) {
   try {
     // Ensure we have Claude API initialized
     await initClaudeApi();
@@ -102,7 +102,8 @@ async function getSuggestions(docId, tabId = null) {
     const result = await claudeApi.getEditingSuggestions(parsed.text, {
       editingStyle: editingStyle || 'balanced',
       focusAreas: focusAreas || ['grammar', 'clarity', 'conciseness', 'tone'],
-      documentTitle: parsed.title
+      documentTitle: parsed.title,
+      customInstructions: instructions
     });
 
     sendProgress(75, 'Validating suggestions...');
@@ -156,6 +157,11 @@ async function getSuggestions(docId, tabId = null) {
       }
     }
 
+    // Sort suggestions by document position (top to bottom)
+    validatedSuggestions.sort(
+      (a, b) => (a.position?.startIndex || 0) - (b.position?.startIndex || 0)
+    );
+
     // Cache suggestions
     suggestionCache.set(docId, validatedSuggestions);
 
@@ -179,40 +185,85 @@ async function getSuggestions(docId, tabId = null) {
 }
 
 /**
+ * Find and remove the highlight associated with a suggestion.
+ * Tries exact text match, then context-based approximate match,
+ * then scans the document for highlighted ranges by color.
+ * @returns {{ position: Object|null, alreadyModified: boolean }}
+ */
+async function findAndRemoveHighlight(docId, suggestion, tabId = null) {
+  const document = await googleApi.getDocument(docId, true);
+  const parser = new DocumentParser();
+  const parsed = parser.parse(document, tabId);
+  const actualTabId = parsed.tabId;
+
+  // Strategy 1: Exact text match
+  const position = parser.findTextPosition(
+    suggestion.original_text,
+    suggestion.context_before,
+    suggestion.context_after
+  );
+
+  if (position) {
+    try {
+      await googleApi.removeHighlight(docId, position.startIndex, position.endIndex, actualTabId);
+    } catch (e) {
+      console.warn('Could not remove highlight:', e);
+    }
+    return { position, alreadyModified: false, actualTabId, parser, parsed };
+  }
+
+  // Strategy 2: Scan document for our highlight color and match to this suggestion
+  let body = null;
+  if (document.tabs && document.tabs.length > 0) {
+    let targetTab = tabId ? parser.findTab(document, tabId) : document.tabs[0];
+    if (!targetTab) targetTab = document.tabs[0];
+    body = targetTab.documentTab?.body;
+  } else {
+    body = document.body;
+  }
+
+  const highlightedRanges = DocumentParser.findHighlightedRanges(body, HIGHLIGHT_COLOR);
+  const bestMatch = parser.findBestHighlightMatch(highlightedRanges, suggestion);
+
+  if (bestMatch) {
+    try {
+      await googleApi.removeHighlight(docId, bestMatch.startIndex, bestMatch.endIndex, actualTabId);
+    } catch (e) {
+      console.warn('Could not remove highlight from matched range:', e);
+    }
+    return { position: null, alreadyModified: true, actualTabId, parser, parsed };
+  }
+
+  // Strategy 3: Approximate position from context
+  const approxPosition = parser.findApproximatePosition(
+    suggestion.context_before,
+    suggestion.context_after
+  );
+
+  if (approxPosition) {
+    try {
+      await googleApi.removeHighlight(docId, approxPosition.startIndex, approxPosition.endIndex, actualTabId);
+    } catch (e) {
+      console.warn('Could not remove highlight from approximate area:', e);
+    }
+  }
+
+  return { position: null, alreadyModified: true, actualTabId, parser, parsed };
+}
+
+/**
  * Accept a suggestion - apply the change
  */
 async function acceptSuggestion(docId, suggestion, tabId = null) {
   try {
-    // Re-fetch document to get current state
-    const document = await googleApi.getDocument(docId, true);
-    const parser = new DocumentParser();
-    const parsed = parser.parse(document, tabId);
-    const actualTabId = parsed.tabId;
+    const result = await findAndRemoveHighlight(docId, suggestion, tabId);
 
-    // Find current position of the text
-    const position = parser.findTextPosition(
-      suggestion.original_text,
-      suggestion.context_before,
-      suggestion.context_after
-    );
-
-    if (!position) {
-      throw new Error('Could not locate text in document - it may have been modified');
-    }
-
-    // First remove the highlight before making changes
-    try {
-      await googleApi.removeHighlight(
-        docId,
-        position.startIndex,
-        position.endIndex,
-        actualTabId
-      );
-    } catch (highlightError) {
-      console.warn('Could not remove highlight:', highlightError);
+    if (result.alreadyModified) {
+      return { success: true, alreadyModified: true };
     }
 
     // Apply the change based on type
+    const { position, actualTabId } = result;
     switch (suggestion.type) {
       case 'replace':
         await googleApi.replaceText(
@@ -256,34 +307,12 @@ async function acceptSuggestion(docId, suggestion, tabId = null) {
 }
 
 /**
- * Reject a suggestion - remove highlighting
+ * Reject or dismiss a suggestion - remove highlighting
  */
 async function rejectSuggestion(docId, suggestion, tabId = null) {
   try {
-    // Re-fetch document to get current state
-    const document = await googleApi.getDocument(docId, true);
-    const parser = new DocumentParser();
-    const parsed = parser.parse(document, tabId);
-    const actualTabId = parsed.tabId;
-
-    // Find current position of the text
-    const position = parser.findTextPosition(
-      suggestion.original_text,
-      suggestion.context_before,
-      suggestion.context_after
-    );
-
-    if (position) {
-      // Remove highlight
-      await googleApi.removeHighlight(
-        docId,
-        position.startIndex,
-        position.endIndex,
-        actualTabId
-      );
-    }
-
-    return { success: true };
+    const result = await findAndRemoveHighlight(docId, suggestion, tabId);
+    return { success: true, alreadyModified: result.alreadyModified };
   } catch (error) {
     console.error('Error rejecting suggestion:', error);
     return { error: error.message };
@@ -293,7 +322,7 @@ async function rejectSuggestion(docId, suggestion, tabId = null) {
 /**
  * Handle chat message
  */
-async function handleChatMessage(docId, userMessage, suggestions, tabId = null) {
+async function handleChatMessage(docId, userMessage, suggestions, tabId = null, { useWholeDoc = false, instructions = null } = {}) {
   try {
     // Ensure Claude API is initialized
     await initClaudeApi();
@@ -304,9 +333,32 @@ async function handleChatMessage(docId, userMessage, suggestions, tabId = null) 
     // Use combined key for tab-aware context
     const contextKey = tabId ? `${docId}:${tabId}` : docId;
 
+    // If we need whole doc context and don't have it cached, fetch it
+    if (useWholeDoc && !chatManager.hasDocumentText(contextKey)) {
+      try {
+        await googleApi.authenticate();
+        const document = await googleApi.getDocument(docId, true);
+        const parser = new DocumentParser();
+        const parsed = parser.parse(document, tabId);
+        chatManager.setDocumentContext(contextKey, {
+          text: parsed.text,
+          title: parsed.title,
+          tabId: parsed.tabId,
+          tabs: parsed.tabs
+        });
+      } catch (fetchError) {
+        console.warn('Could not fetch document for chat context:', fetchError);
+      }
+    }
+
     // Update suggestions context if provided
     if (suggestions && suggestions.length > 0) {
       chatManager.setDocumentContext(contextKey, { suggestions });
+    }
+
+    // Update instructions if provided
+    if (instructions !== undefined) {
+      chatManager.setDocumentContext(contextKey, { instructions });
     }
 
     // Add user message to history
@@ -339,7 +391,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handleAsync = async () => {
     switch (message.type) {
       case 'getSuggestions':
-        return await getSuggestions(message.docId, message.tabId);
+        return await getSuggestions(message.docId, message.tabId, message.instructions);
 
       case 'acceptSuggestion':
         return await acceptSuggestion(message.docId, message.suggestion, message.tabId);
@@ -368,7 +420,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return { received: true };
 
       case 'sendChatMessage':
-        return await handleChatMessage(message.docId, message.message, message.suggestions, message.tabId);
+        return await handleChatMessage(message.docId, message.message, message.suggestions, message.tabId, {
+          useWholeDoc: message.useWholeDoc,
+          instructions: message.instructions
+        });
 
       case 'getChatHistory': {
         const historyKey = message.tabId ? `${message.docId}:${message.tabId}` : message.docId;

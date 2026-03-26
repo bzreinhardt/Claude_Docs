@@ -18,6 +18,7 @@ export class ChatManager {
         tabId: null,
         tabs: [],
         suggestions: [],
+        instructions: '',
         messages: []
       });
     }
@@ -27,13 +28,22 @@ export class ChatManager {
   /**
    * Set document context for a conversation
    */
-  setDocumentContext(docId, { text, title, suggestions, tabId, tabs }) {
+  setDocumentContext(docId, { text, title, suggestions, tabId, tabs, instructions }) {
     const conversation = this.getConversation(docId);
     if (text) conversation.documentText = text;
     if (title) conversation.documentTitle = title;
     if (suggestions) conversation.suggestions = suggestions;
     if (tabId !== undefined) conversation.tabId = tabId;
     if (tabs) conversation.tabs = tabs;
+    if (instructions !== undefined) conversation.instructions = instructions || '';
+  }
+
+  /**
+   * Check if document text is cached for a conversation
+   */
+  hasDocumentText(docId) {
+    const conversation = this.conversations.get(docId);
+    return conversation && conversation.documentText && conversation.documentText.trim().length > 0;
   }
 
   /**
@@ -103,6 +113,11 @@ You have access to the document content and can discuss:
 - Questions about grammar, clarity, and tone
 
 Be helpful, concise, and specific in your responses. Reference the document content when relevant.`;
+
+    // Add custom instructions if present
+    if (conversation.instructions) {
+      prompt += `\n\nThe author has provided these instructions about the kind of feedback they want:\n${conversation.instructions}`;
+    }
 
     // Add document text if available (truncated to avoid token limits)
     if (conversation.documentText) {

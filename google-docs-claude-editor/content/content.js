@@ -313,6 +313,101 @@
     }
   }
 
+  // Highlight color used by the extension: { red: 1, green: 0.95, blue: 0.6 }
+  // Rendered as approximately rgb(255, 242, 153)
+  function isHighlightColor(bgColor) {
+    if (!bgColor || bgColor === 'transparent' || bgColor === 'rgba(0, 0, 0, 0)') return false;
+
+    // Parse rgb/rgba values
+    const match = bgColor.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+    if (!match) return false;
+
+    const r = parseInt(match[1]);
+    const g = parseInt(match[2]);
+    const b = parseInt(match[3]);
+
+    // Match our highlight yellow with tolerance
+    // Target: rgb(255, 242, 153) — allow ±10 for rendering differences
+    return r >= 245 && r <= 255 &&
+           g >= 232 && g <= 252 &&
+           b >= 143 && b <= 163;
+  }
+
+  // Find highlighted text around a clicked element
+  function getHighlightedTextAtClick(clickedElement) {
+    // Walk up to find elements with background color
+    let el = clickedElement;
+    let highlightEl = null;
+
+    while (el && !el.classList?.contains('kix-appview-editor')) {
+      const bg = window.getComputedStyle(el).backgroundColor;
+      if (isHighlightColor(bg)) {
+        highlightEl = el;
+        break;
+      }
+      el = el.parentElement;
+    }
+
+    if (!highlightEl) return null;
+
+    // Collect text from this element and adjacent siblings with the same highlight
+    let text = '';
+    const parent = highlightEl.parentElement;
+
+    if (parent) {
+      // Collect all adjacent highlighted siblings to get the full highlighted phrase
+      const children = Array.from(parent.children);
+      const startIdx = children.indexOf(highlightEl);
+
+      // Scan backward
+      let firstIdx = startIdx;
+      for (let i = startIdx - 1; i >= 0; i--) {
+        const bg = window.getComputedStyle(children[i]).backgroundColor;
+        if (isHighlightColor(bg)) {
+          firstIdx = i;
+        } else {
+          break;
+        }
+      }
+
+      // Scan forward
+      let lastIdx = startIdx;
+      for (let i = startIdx + 1; i < children.length; i++) {
+        const bg = window.getComputedStyle(children[i]).backgroundColor;
+        if (isHighlightColor(bg)) {
+          lastIdx = i;
+        } else {
+          break;
+        }
+      }
+
+      for (let i = firstIdx; i <= lastIdx; i++) {
+        text += children[i].textContent;
+      }
+    } else {
+      text = highlightEl.textContent;
+    }
+
+    return text.trim() || null;
+  }
+
+  // Listen for clicks on highlighted text in the editor
+  document.addEventListener('click', (e) => {
+    // Only handle clicks in the editor area
+    const editor = e.target.closest('.kix-appview-editor');
+    if (!editor) return;
+
+    const highlightedText = getHighlightedTextAtClick(e.target);
+    if (highlightedText) {
+      chrome.runtime.sendMessage({
+        type: 'highlightClicked',
+        text: highlightedText
+      }).catch(() => {
+        // Sidebar may not be open
+      });
+    }
+  }, true);
+
   // Observe for document ready state
   function waitForDocument() {
     // Check if editor is loaded
