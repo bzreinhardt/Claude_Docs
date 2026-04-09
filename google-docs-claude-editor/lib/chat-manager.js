@@ -89,7 +89,7 @@ export class ChatManager {
   /**
    * Build system prompt with document context
    */
-  buildSystemPrompt(docId) {
+  buildSystemPrompt(docId, styleContext = null) {
     const conversation = this.getConversation(docId);
 
     let prompt = `You are Claude, an AI assistant helping a user edit and improve their Google Doc.
@@ -117,6 +117,11 @@ Be helpful, concise, and specific in your responses. Reference the document cont
     // Add custom instructions if present
     if (conversation.instructions) {
       prompt += `\n\nThe author has provided these instructions about the kind of feedback they want:\n${conversation.instructions}`;
+    }
+
+    // Add style context (writing samples + learned preferences)
+    if (styleContext) {
+      prompt += `\n${styleContext}`;
     }
 
     // Add document text if available (truncated to avoid token limits)

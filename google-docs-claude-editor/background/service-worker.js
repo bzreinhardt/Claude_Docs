@@ -5,11 +5,13 @@ import { GoogleDocsAPI } from '../lib/google-api.js';
 import { ClaudeAPI } from '../lib/claude-api.js';
 import { DocumentParser } from '../lib/document-parser.js';
 import { ChatManager } from '../lib/chat-manager.js';
+import { StyleManager } from '../lib/style-manager.js';
 
 // Initialize API clients
 const googleApi = new GoogleDocsAPI();
 let claudeApi = null;
 const chatManager = new ChatManager();
+const styleManager = new StyleManager();
 
 // Cache for document data and suggestions
 const documentCache = new Map();
@@ -98,12 +100,16 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
       'focusAreas'
     ]);
 
+    // Get style context for the prompt
+    const styleContext = await styleManager.buildStyleContext();
+
     // Get suggestions from Claude
     const result = await claudeApi.getEditingSuggestions(parsed.text, {
       editingStyle: editingStyle || 'balanced',
       focusAreas: focusAreas || ['grammar', 'clarity', 'conciseness', 'tone'],
       documentTitle: parsed.title,
-      customInstructions: instructions
+      customInstructions: instructions,
+      styleContext: styleContext || null
     });
 
     sendProgress(75, 'Validating suggestions...');
@@ -364,8 +370,9 @@ async function handleChatMessage(docId, userMessage, suggestions, tabId = null, 
     // Add user message to history
     chatManager.addMessage(contextKey, 'user', userMessage);
 
-    // Build system prompt with document context
-    const systemPrompt = chatManager.buildSystemPrompt(contextKey);
+    // Build system prompt with document context and style
+    const styleContext = await styleManager.buildStyleContext();
+    const systemPrompt = chatManager.buildSystemPrompt(contextKey, styleContext || null);
 
     // Get conversation messages
     const messages = chatManager.getMessages(contextKey);
@@ -433,6 +440,60 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'clearChatHistory': {
         const clearKey = message.tabId ? `${message.docId}:${message.tabId}` : message.docId;
         chatManager.clearConversation(clearKey);
+        return { success: true };
+      }
+
+      // Style Manager message handlers
+      case 'getSamples': {
+        const samples = await styleManager.getWritingSamples();
+        return { samples };
+      }
+
+      case 'saveSample': {
+        await styleManager.saveWritingSample(message.text, message.label);
+        return { success: true };
+      }
+
+      case 'removeSample': {
+        await styleManager.removeWritingSample(message.index);
+        return { success: true };
+      }
+
+      case 'getStyleProfile': {
+        const profile = await styleManager.getStyleProfile();
+        const totalFeedbackCount = await styleManager.getTotalFeedbackCount();
+        return { profile, totalFeedbackCount };
+      }
+
+      case 'setStyleProfile': {
+        await styleManager.setStyleProfile(message.profile);
+        return { success: true };
+      }
+
+      case 'getStyleContext': {
+        const ctx = await styleManager.buildStyleContext();
+        return { styleContext: ctx };
+      }
+
+      case 'recordFeedback': {
+        const shouldRegen = await styleManager.recordFeedback(message.suggestion, message.decision);
+        if (shouldRegen) {
+          // Trigger profile regeneration in the background
+          try {
+            await initClaudeApi();
+            if (claudeApi) {
+              await styleManager.generateStyleProfile(claudeApi);
+              console.log('Style profile regenerated after feedback threshold');
+            }
+          } catch (regenError) {
+            console.warn('Failed to regenerate style profile:', regenError);
+          }
+        }
+        return { success: true, profileRegenerated: shouldRegen };
+      }
+
+      case 'resetStyleData': {
+        await styleManager.resetAll();
         return { success: true };
       }
 

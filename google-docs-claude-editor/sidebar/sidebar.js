@@ -362,6 +362,9 @@ class SidebarController {
         card.classList.add('modified');
         card.querySelector('.suggestion-actions').innerHTML =
           '<span class="modified-label">Already edited by you</span>';
+      } else {
+        // Record accepted feedback for style learning
+        this.recordFeedback(suggestion, 'accepted');
       }
     } catch (error) {
       console.error('Error accepting suggestion:', error);
@@ -395,10 +398,23 @@ class SidebarController {
         card.classList.add('modified');
         card.querySelector('.suggestion-actions').innerHTML =
           '<span class="modified-label">Already edited by you</span>';
+      } else {
+        // Record rejected feedback for style learning
+        this.recordFeedback(suggestion, 'rejected');
       }
     } catch (error) {
       console.error('Error rejecting suggestion:', error);
     }
+  }
+
+  recordFeedback(suggestion, decision) {
+    chrome.runtime.sendMessage({
+      type: 'recordFeedback',
+      suggestion,
+      decision
+    }).catch(error => {
+      console.warn('Error recording feedback:', error);
+    });
   }
 
   scrollToMatchingSuggestion(clickedText) {
@@ -649,6 +665,65 @@ Can you explain more about why this change would improve the document?`;
     }
   }
 
+  renderMarkdown(text) {
+    // Escape HTML in a string without rendering it
+    const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+    let html = esc(text);
+
+    // Fenced code blocks (``` ... ```)
+    html = html.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) =>
+      `<pre><code${lang ? ` class="language-${esc(lang)}"` : ''}>${code.trimEnd()}</code></pre>`
+    );
+
+    // Inline code
+    html = html.replace(/`([^`]+)`/g, (_, code) => `<code>${code}</code>`);
+
+    // Headers
+    html = html.replace(/^#### (.+)$/gm, '<h4>$1</h4>');
+    html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+    html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
+    html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
+
+    // Bold and italic
+    html = html.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+    html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
+    html = html.replace(/_(.+?)_/g, '<em>$1</em>');
+
+    // Unordered lists — group consecutive items into <ul>
+    html = html.replace(/((?:^[ \t]*[-*+] .+\n?)+)/gm, match => {
+      const items = match.trim().split('\n').map(line =>
+        `<li>${line.replace(/^[ \t]*[-*+] /, '').trim()}</li>`
+      ).join('');
+      return `<ul>${items}</ul>`;
+    });
+
+    // Ordered lists
+    html = html.replace(/((?:^[ \t]*\d+\. .+\n?)+)/gm, match => {
+      const items = match.trim().split('\n').map(line =>
+        `<li>${line.replace(/^[ \t]*\d+\. /, '').trim()}</li>`
+      ).join('');
+      return `<ol>${items}</ol>`;
+    });
+
+    // Blockquotes
+    html = html.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
+
+    // Paragraphs — blank lines become paragraph breaks
+    html = html.replace(/\n{2,}/g, '</p><p>');
+    html = `<p>${html}</p>`;
+
+    // Single newlines within paragraphs → <br>
+    html = html.replace(/(?<!>)\n(?!<)/g, '<br>');
+
+    // Clean up empty paragraphs around block elements
+    html = html.replace(/<p>\s*(<(?:ul|ol|pre|h[1-6]|blockquote))/g, '$1');
+    html = html.replace(/(<\/(?:ul|ol|pre|h[1-6]|blockquote)>)\s*<\/p>/g, '$1');
+
+    return html;
+  }
+
   addMessageToUI(role, content, selectionContext = null) {
     const msgEl = document.createElement('div');
     msgEl.className = `chat-message ${role}`;
@@ -658,10 +733,14 @@ Can you explain more about why this change would improve the document?`;
       contextHtml = `<div class="chat-message-context">${this.escapeHtml(selectionContext)}</div>`;
     }
 
+    const contentHtml = role === 'assistant'
+      ? this.renderMarkdown(content)
+      : this.escapeHtml(content);
+
     msgEl.innerHTML = `
       <div class="chat-message-sender">${role === 'user' ? 'You' : 'Claude'}</div>
       ${contextHtml}
-      <div class="chat-message-content">${this.escapeHtml(content)}</div>
+      <div class="chat-message-content markdown">${contentHtml}</div>
     `;
     this.chatMessages.appendChild(msgEl);
     this.chatMessages.scrollTop = this.chatMessages.scrollHeight;

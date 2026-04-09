@@ -22,10 +22,11 @@ export class ClaudeAPI {
       editingStyle = 'balanced',
       focusAreas = ['grammar', 'clarity', 'conciseness', 'tone'],
       documentTitle = 'Untitled Document',
-      customInstructions = null
+      customInstructions = null,
+      styleContext = null
     } = options;
 
-    const systemPrompt = this.buildSystemPrompt(editingStyle, focusAreas, customInstructions);
+    const systemPrompt = this.buildSystemPrompt(editingStyle, focusAreas, customInstructions, styleContext);
     const userPrompt = this.buildUserPrompt(documentText, documentTitle);
 
     const response = await this.createMessage({
@@ -44,7 +45,7 @@ export class ClaudeAPI {
   /**
    * Build system prompt based on editing style
    */
-  buildSystemPrompt(editingStyle, focusAreas, customInstructions = null) {
+  buildSystemPrompt(editingStyle, focusAreas, customInstructions = null, styleContext = null) {
     const styleInstructions = {
       minimal: `You are a careful proofreader. Only suggest corrections for clear errors:
 - Spelling mistakes
@@ -89,6 +90,10 @@ Focus areas: ${activeFocus}`;
 
     if (customInstructions) {
       prompt += `\n\nAdditional instructions from the author:\n${customInstructions}`;
+    }
+
+    if (styleContext) {
+      prompt += `\n${styleContext}`;
     }
 
     prompt += `

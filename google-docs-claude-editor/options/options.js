@@ -10,6 +10,8 @@ class OptionsController {
     this.bindEvents();
     await this.loadSettings();
     await this.checkAuthStatus();
+    await this.loadSamples();
+    await this.loadStyleProfile();
   }
 
   bindElements() {
@@ -23,6 +25,20 @@ class OptionsController {
     this.authText = document.getElementById('auth-text');
     this.editingStyleRadios = document.querySelectorAll('input[name="editing-style"]');
     this.focusCheckboxes = document.querySelectorAll('input[name="focus"]');
+
+    // Writing Samples elements
+    this.sampleLabelInput = document.getElementById('sample-label-input');
+    this.sampleTextInput = document.getElementById('sample-text-input');
+    this.addSampleBtn = document.getElementById('add-sample-btn');
+    this.samplesList = document.getElementById('samples-list');
+
+    // Style Profile elements
+    this.feedbackCountEl = document.getElementById('feedback-count');
+    this.styleProfileTextarea = document.getElementById('style-profile-textarea');
+    this.editProfileBtn = document.getElementById('edit-profile-btn');
+    this.saveProfileBtn = document.getElementById('save-profile-btn');
+    this.cancelProfileBtn = document.getElementById('cancel-profile-btn');
+    this.resetStyleBtn = document.getElementById('reset-style-btn');
   }
 
   bindEvents() {
@@ -30,6 +46,15 @@ class OptionsController {
     this.saveBtn.addEventListener('click', () => this.saveSettings());
     this.googleAuthBtn.addEventListener('click', () => this.authenticateGoogle());
     this.googleDisconnectBtn.addEventListener('click', () => this.disconnectGoogle());
+
+    // Writing Samples events
+    this.addSampleBtn.addEventListener('click', () => this.addSample());
+
+    // Style Profile events
+    this.editProfileBtn.addEventListener('click', () => this.startEditingProfile());
+    this.saveProfileBtn.addEventListener('click', () => this.saveProfile());
+    this.cancelProfileBtn.addEventListener('click', () => this.cancelEditingProfile());
+    this.resetStyleBtn.addEventListener('click', () => this.resetStyleData());
   }
 
   toggleApiKeyVisibility() {
@@ -158,6 +183,145 @@ class OptionsController {
     } catch (error) {
       console.error('Error disconnecting:', error);
       this.showStatus('Error disconnecting: ' + error.message, 'error');
+    }
+  }
+
+  // Writing Samples methods
+
+  async loadSamples() {
+    try {
+      const response = await chrome.runtime.sendMessage({ type: 'getSamples' });
+      this.renderSamples(response.samples || []);
+    } catch (error) {
+      console.error('Error loading samples:', error);
+    }
+  }
+
+  renderSamples(samples) {
+    this.samplesList.innerHTML = '';
+    if (samples.length === 0) return;
+
+    samples.forEach((sample, index) => {
+      const item = document.createElement('div');
+      item.className = 'sample-item';
+      item.innerHTML = `
+        <div class="sample-item-content">
+          <div class="sample-item-label">${this.escapeHtml(sample.label)}</div>
+          <div class="sample-item-preview">${this.escapeHtml(sample.text)}</div>
+        </div>
+        <button class="delete-sample-btn" data-index="${index}">Delete</button>
+      `;
+      item.querySelector('.delete-sample-btn').addEventListener('click', () => this.removeSample(index));
+      this.samplesList.appendChild(item);
+    });
+  }
+
+  async addSample() {
+    const label = this.sampleLabelInput.value.trim();
+    const text = this.sampleTextInput.value.trim();
+
+    if (!label) {
+      this.showStatus('Please enter a label for the sample', 'error');
+      return;
+    }
+    if (!text) {
+      this.showStatus('Please paste some sample text', 'error');
+      return;
+    }
+
+    try {
+      await chrome.runtime.sendMessage({ type: 'saveSample', text, label });
+      this.sampleLabelInput.value = '';
+      this.sampleTextInput.value = '';
+      await this.loadSamples();
+      this.showStatus('Writing sample added!', 'success');
+    } catch (error) {
+      console.error('Error saving sample:', error);
+      this.showStatus('Error saving sample', 'error');
+    }
+  }
+
+  async removeSample(index) {
+    try {
+      await chrome.runtime.sendMessage({ type: 'removeSample', index });
+      await this.loadSamples();
+      this.showStatus('Sample removed', 'success');
+    } catch (error) {
+      console.error('Error removing sample:', error);
+      this.showStatus('Error removing sample', 'error');
+    }
+  }
+
+  escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
+  // Style Profile methods
+
+  async loadStyleProfile() {
+    try {
+      const response = await chrome.runtime.sendMessage({ type: 'getStyleProfile' });
+      this.styleProfileTextarea.value = response.profile || '';
+      this.feedbackCountEl.textContent = response.totalFeedbackCount || 0;
+    } catch (error) {
+      console.error('Error loading style profile:', error);
+    }
+  }
+
+  startEditingProfile() {
+    this.profileOriginalValue = this.styleProfileTextarea.value;
+    this.styleProfileTextarea.removeAttribute('readonly');
+    this.styleProfileTextarea.style.background = 'white';
+    this.editProfileBtn.classList.add('hidden');
+    this.saveProfileBtn.classList.remove('hidden');
+    this.cancelProfileBtn.classList.remove('hidden');
+    this.styleProfileTextarea.focus();
+  }
+
+  async saveProfile() {
+    try {
+      await chrome.runtime.sendMessage({
+        type: 'setStyleProfile',
+        profile: this.styleProfileTextarea.value
+      });
+      this.finishEditingProfile();
+      this.showStatus('Style profile saved!', 'success');
+    } catch (error) {
+      console.error('Error saving profile:', error);
+      this.showStatus('Error saving profile', 'error');
+    }
+  }
+
+  cancelEditingProfile() {
+    this.styleProfileTextarea.value = this.profileOriginalValue || '';
+    this.finishEditingProfile();
+  }
+
+  finishEditingProfile() {
+    this.styleProfileTextarea.setAttribute('readonly', '');
+    this.styleProfileTextarea.style.background = '';
+    this.editProfileBtn.classList.remove('hidden');
+    this.saveProfileBtn.classList.add('hidden');
+    this.cancelProfileBtn.classList.add('hidden');
+  }
+
+  async resetStyleData() {
+    if (!confirm('This will clear all feedback history, your style profile, and all writing samples. Continue?')) {
+      return;
+    }
+
+    try {
+      await chrome.runtime.sendMessage({ type: 'resetStyleData' });
+      this.styleProfileTextarea.value = '';
+      this.feedbackCountEl.textContent = '0';
+      this.samplesList.innerHTML = '';
+      this.finishEditingProfile();
+      this.showStatus('All style data has been reset', 'success');
+    } catch (error) {
+      console.error('Error resetting style data:', error);
+      this.showStatus('Error resetting style data', 'error');
     }
   }
 

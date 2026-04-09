@@ -83,6 +83,38 @@
       </section>
 
       <section class="settings-section">
+        <h2>Writing Samples</h2>
+        <p class="description">
+          Paste examples of your writing so Claude can match your voice and style when making suggestions.
+        </p>
+        <div class="sample-input-group">
+          <input type="text" id="sample-label-input" placeholder="Label (e.g., Blog post, Email)" maxlength="50">
+          <textarea id="sample-text-input" placeholder="Paste a sample of your writing here..." rows="4"></textarea>
+          <button id="add-sample-btn" class="secondary-btn">Add Sample</button>
+        </div>
+        <div id="samples-list" class="samples-list"></div>
+        <p class="description storage-note">Recommended: keep total samples under 50KB for best performance.</p>
+      </section>
+
+      <section class="settings-section">
+        <h2>Style Profile</h2>
+        <p class="description">
+          Claude automatically learns your editing preferences from accepted and rejected suggestions.
+          The style profile below is generated after every 10 decisions.
+        </p>
+        <div class="profile-stats">
+          <span id="feedback-count">0</span> feedback decisions tracked
+        </div>
+        <textarea id="style-profile-textarea" rows="6" placeholder="No style profile yet. Accept or reject suggestions to help Claude learn your preferences." readonly></textarea>
+        <div class="profile-actions">
+          <button id="edit-profile-btn" class="secondary-btn">Edit</button>
+          <button id="save-profile-btn" class="secondary-btn hidden">Save</button>
+          <button id="cancel-profile-btn" class="secondary-btn hidden">Cancel</button>
+          <button id="reset-style-btn" class="secondary-btn danger">Reset All Style Data</button>
+        </div>
+      </section>
+
+      <section class="settings-section">
         <h2>Google Account</h2>
         <div id="google-auth-status">
           <p class="auth-status">

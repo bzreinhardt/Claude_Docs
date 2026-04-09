@@ -8,7 +8,7 @@ const OAUTH_CONFIG = {
   clientId: '511633276047-63a9eqkuh8l5kquokv1e55vtt83r3r0v.apps.googleusercontent.com',
   scopes: [
     'https://www.googleapis.com/auth/documents',
-    'https://www.googleapis.com/auth/drive.file'
+    'https://www.googleapis.com/auth/drive'
   ],
   authUrl: 'https://accounts.google.com/o/oauth2/v2/auth'
 };
