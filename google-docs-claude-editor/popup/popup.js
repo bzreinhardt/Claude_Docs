@@ -215,6 +215,11 @@ class PopupController {
       if (response.error) {
         throw new Error(response.error);
       }
+
+      if (response.manualAction) {
+        card.querySelector('.suggestion-actions').innerHTML =
+          '<span style="color: #999;">Click ✓ on this suggestion in the doc to accept</span>';
+      }
     } catch (error) {
       console.error('Error accepting suggestion:', error);
       card.classList.remove('accepted');
@@ -230,12 +235,17 @@ class PopupController {
       card.classList.add('rejected');
       card.querySelector('.suggestion-actions').innerHTML = '<span style="color: #999;">Rejected</span>';
 
-      // Send reject request to background (remove highlight if present)
-      await chrome.runtime.sendMessage({
+      // Send reject request to background
+      const response = await chrome.runtime.sendMessage({
         type: 'rejectSuggestion',
         docId: this.currentDocId,
         suggestion: suggestion
       });
+
+      if (response?.manualAction) {
+        card.querySelector('.suggestion-actions').innerHTML =
+          '<span style="color: #999;">Click ✗ on this suggestion in the doc to reject</span>';
+      }
     } catch (error) {
       console.error('Error rejecting suggestion:', error);
     }

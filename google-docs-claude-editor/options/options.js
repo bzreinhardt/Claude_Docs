@@ -67,6 +67,7 @@ class OptionsController {
     try {
       const settings = await chrome.storage.sync.get([
         'anthropicApiKey',
+        'claudeModel',
         'editingStyle',
         'focusAreas'
       ]);
@@ -75,6 +76,11 @@ class OptionsController {
       if (settings.anthropicApiKey) {
         this.apiKeyInput.value = settings.anthropicApiKey;
       }
+
+      // Claude Model
+      const model = settings.claudeModel || 'claude-opus-4-8';
+      const modelRadio = document.querySelector(`input[name="claude-model"][value="${model}"]`);
+      if (modelRadio) modelRadio.checked = true;
 
       // Editing Style
       const style = settings.editingStyle || 'balanced';
@@ -102,6 +108,9 @@ class OptionsController {
         return;
       }
 
+      // Get selected model
+      const claudeModel = document.querySelector('input[name="claude-model"]:checked')?.value || 'claude-opus-4-8';
+
       // Get editing style
       const editingStyle = document.querySelector('input[name="editing-style"]:checked')?.value || 'balanced';
 
@@ -118,6 +127,7 @@ class OptionsController {
       // Save to storage
       await chrome.storage.sync.set({
         anthropicApiKey: apiKey,
+        claudeModel,
         editingStyle,
         focusAreas
       });

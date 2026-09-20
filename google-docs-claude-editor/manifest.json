@@ -16,12 +16,13 @@
 
   "host_permissions": [
     "https://docs.google.com/*",
+    "https://docs.googleapis.com/*",
     "https://www.googleapis.com/*",
     "https://api.anthropic.com/*"
   ],
 
   "oauth2": {
-    "client_id": "511633276047-2r0qfbc8jomc8c1amct7v93s4h7lqqqp.apps.googleusercontent.com",
+    "client_id": "663649017748-0tecnhfuv0uk1aospq624mlqijq515v2.apps.googleusercontent.com",
     "scopes": [
       "https://www.googleapis.com/auth/documents",
       "https://www.googleapis.com/auth/drive"

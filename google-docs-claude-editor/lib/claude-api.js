@@ -2,9 +2,43 @@
 
 const ANTHROPIC_API_BASE = 'https://api.anthropic.com/v1';
 
+export const DEFAULT_MODEL = 'claude-opus-4-8';
+
+// Models offered in the settings/sidebar pickers
+export const AVAILABLE_MODELS = [
+  { id: 'claude-opus-4-8', label: 'Opus 4.8', description: 'Most capable — best feedback quality' },
+  { id: 'claude-sonnet-5', label: 'Sonnet 5', description: 'Fast and smart — great balance' },
+  { id: 'claude-haiku-4-5', label: 'Haiku 4.5', description: 'Fastest and cheapest' }
+];
+
+// Reviewer personas for human-like document reviews
+export const REVIEWER_PERSONAS = {
+  balanced: {
+    label: 'Balanced editor',
+    prompt: `You are a thoughtful, experienced editor giving feedback to a writer you respect. You are honest but constructive — you point out what works as readily as what doesn't, and you explain the "why" behind every reaction.`
+  },
+  tough: {
+    label: 'Tough editor',
+    prompt: `You are a demanding, no-nonsense editor with very high standards. You don't soften your feedback with pleasantries. You call out weak arguments, lazy phrasing, structural problems, and unearned claims directly. You are never cruel, but you never pull punches — the writer asked for this because they want the truth.`
+  },
+  peer: {
+    label: 'Supportive peer',
+    prompt: `You are a smart, supportive colleague reading a friend's draft. You lead with genuine enthusiasm for what's working, frame problems as opportunities, and phrase criticism as questions and gentle observations ("I stumbled here...", "I wonder if..."). You still give real, substantive feedback — you're kind, not empty.`
+  },
+  reader: {
+    label: 'Target reader',
+    prompt: `You are a member of this document's intended audience, reading it cold for the first time. You react as a real reader would: note where you got hooked, bored, confused, or skeptical. You don't use editor jargon — you describe your honest experience of reading ("I lost the thread here", "this is where I'd stop reading", "this made me want to know more").`
+  },
+  expert: {
+    label: 'Subject-matter expert',
+    prompt: `You are a subject-matter expert in whatever domain this document covers. You scrutinize claims, evidence, and reasoning. You flag overgeneralizations, missing caveats, unsupported assertions, and places where the argument would not survive scrutiny from a knowledgeable audience — and you note where the substance is genuinely strong.`
+  }
+};
+
 export class ClaudeAPI {
-  constructor(apiKey) {
+  constructor(apiKey, model = DEFAULT_MODEL) {
     this.apiKey = apiKey;
+    this.model = model || DEFAULT_MODEL;
   }
 
   /**
@@ -12,6 +46,13 @@ export class ClaudeAPI {
    */
   setApiKey(apiKey) {
     this.apiKey = apiKey;
+  }
+
+  /**
+   * Update the model used for all requests
+   */
+  setModel(model) {
+    this.model = model || DEFAULT_MODEL;
   }
 
   /**
@@ -30,8 +71,8 @@ export class ClaudeAPI {
     const userPrompt = this.buildUserPrompt(documentText, documentTitle);
 
     const response = await this.createMessage({
-      model: 'claude-opus-4-20250514',
-      max_tokens: 4096,
+      model: this.model,
+      max_tokens: 8192,
       system: systemPrompt,
       messages: [
         { role: 'user', content: userPrompt }
@@ -40,6 +81,209 @@ export class ClaudeAPI {
 
     // Parse the JSON response
     return this.parseResponse(response);
+  }
+
+  /**
+   * Generate a human-like review of the document: overall impressions
+   * plus inline comments anchored to specific passages.
+   */
+  async getDocumentReview(documentText, options = {}) {
+    const {
+      persona = 'balanced',
+      documentTitle = 'Untitled Document',
+      customInstructions = null,
+      styleContext = null
+    } = options;
+
+    const personaDef = REVIEWER_PERSONAS[persona] || REVIEWER_PERSONAS.balanced;
+
+    let systemPrompt = `${personaDef.prompt}
+
+You are reviewing a document the way a human collaborator would: reading it as a whole, forming an overall impression, and leaving margin comments on specific passages. This is NOT a line-editing pass — do not correct typos or grammar. React to ideas, structure, argument, clarity, and effect on the reader.`;
+
+    if (customInstructions) {
+      systemPrompt += `\n\nThe author asked for this kind of feedback in particular:\n${customInstructions}`;
+    }
+
+    if (styleContext) {
+      systemPrompt += `\n${styleContext}`;
+    }
+
+    systemPrompt += `
+
+Return your review as a JSON object with this exact structure:
+{
+  "overall": {
+    "summary": "2-4 sentences: your honest overall reaction to the document, as you'd say it to the author's face",
+    "strengths": ["what genuinely works, and why (1-4 items)"],
+    "improvements": ["the biggest opportunities to make this better, in priority order (1-4 items)"]
+  },
+  "comments": [
+    {
+      "quote": "an exact, verbatim excerpt from the document this comment is about (keep under 200 characters, copy exactly)",
+      "kind": "praise|question|confusion|suggestion|pushback",
+      "comment": "what you'd write in the margin — specific, human, and useful (1-3 sentences)"
+    }
+  ]
+}
+
+Guidelines:
+- "quote" must be copied EXACTLY from the document text (case, punctuation, everything) so the comment can be anchored to it
+- Aim for 4-10 margin comments covering the whole document, not just the opening
+- Mix kinds: include at least one "praise" comment if anything deserves it
+- "pushback" is for claims or choices you disagree with; "confusion" is for passages that lost you
+- Write comments in your reviewer voice — react like a person, not a style checker
+
+Return ONLY the JSON object, no other text.`;
+
+    const userPrompt = `Please review the following document.
+
+Document Title: ${documentTitle}
+
+---
+${documentText}
+---
+
+Read the whole document, then return your review as JSON.`;
+
+    const response = await this.createMessage({
+      model: this.model,
+      max_tokens: 4096,
+      system: systemPrompt,
+      messages: [{ role: 'user', content: userPrompt }]
+    });
+
+    return this.parseReviewResponse(response);
+  }
+
+  /**
+   * Continue a comment thread in the document.
+   *
+   * The thread is replayed as a real conversation — Claude's own comments as
+   * assistant turns, everyone else's as user turns — so the reply answers what
+   * the person actually said rather than restating the original comment.
+   *
+   * @param {string} documentContext - prebuilt document-context block, with the
+   *   commented passage marked in place
+   * @param {Array<{isClaude: boolean, author: string, content: string}>} posts
+   */
+  async getCommentReply(documentContext, posts, options = {}) {
+    const {
+      persona = 'balanced',
+      documentTitle = 'Untitled Document',
+      quote = null,
+      customInstructions = null,
+      styleContext = null
+    } = options;
+
+    const personaDef = REVIEWER_PERSONAS[persona] || REVIEWER_PERSONAS.balanced;
+
+    let systemPrompt = `${personaDef.prompt}
+
+You left comments on a document and the author has replied to one of them. You are now continuing that conversation in the margin of their Google Doc.
+
+Document Title: ${documentTitle}`;
+
+    if (quote) {
+      systemPrompt += `\nThe thread is anchored to this passage: "${quote}"`;
+    }
+
+    if (customInstructions) {
+      systemPrompt += `\n\nThe author asked for this kind of feedback in particular:\n${customInstructions}`;
+    }
+
+    if (styleContext) {
+      systemPrompt += `\n${styleContext}`;
+    }
+
+    systemPrompt += documentContext || '';
+
+    systemPrompt += `
+
+How to write the reply:
+- Answer what they actually said. If they pushed back and they're right, say so plainly and drop it; if they're not, explain why in a sentence or two.
+- If they asked a question, answer it concretely — propose specific wording when that's what would help.
+- Read the passage in the context of the whole document above, not in isolation.
+- Keep it to a short margin comment: 1-4 sentences, no greeting, no sign-off, no restating their reply back to them.
+- Plain prose. No markdown headers, no bullet lists unless you are genuinely offering a short set of options.
+
+Return only the reply text.`;
+
+    // Replay the thread as alternating turns. The API requires the first
+    // message to be a user turn, so the opening comment (Claude's own) is
+    // folded into a user-role framing message.
+    const messages = [];
+    posts.forEach((post, index) => {
+      const role = post.isClaude ? 'assistant' : 'user';
+      const text = post.isClaude
+        ? post.content
+        : `${post.author || 'The author'} replied:\n${post.content}`;
+
+      if (index === 0 && role === 'assistant') {
+        messages.push({
+          role: 'user',
+          content: `Here is the comment thread so far. You opened it with:\n\n${post.content}`
+        });
+        return;
+      }
+
+      // Merge consecutive same-role posts — the API rejects repeated roles
+      const previous = messages[messages.length - 1];
+      if (previous && previous.role === role) {
+        previous.content += `\n\n${text}`;
+      } else {
+        messages.push({ role, content: text });
+      }
+    });
+
+    if (!messages.length || messages[messages.length - 1].role !== 'user') {
+      messages.push({ role: 'user', content: 'Reply to the latest message in this thread.' });
+    }
+
+    return this.sendChatMessage(systemPrompt, messages);
+  }
+
+  /**
+   * Parse and normalize a document review response
+   */
+  parseReviewResponse(response) {
+    const content = response.content?.[0]?.text;
+    if (!content) {
+      throw new Error('Empty response from Claude');
+    }
+
+    const jsonStr = this.extractJSON(content);
+
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonStr);
+    } catch (e) {
+      try {
+        parsed = JSON.parse(this.repairJSON(jsonStr));
+      } catch (e2) {
+        console.error('Failed to parse review response:', jsonStr.substring(0, 1000));
+        throw new Error('Failed to parse review from Claude. Please try again.');
+      }
+    }
+
+    const overall = parsed.overall || {};
+    const validKinds = ['praise', 'question', 'confusion', 'suggestion', 'pushback'];
+
+    return {
+      overall: {
+        summary: overall.summary || '',
+        strengths: Array.isArray(overall.strengths) ? overall.strengths.filter(s => typeof s === 'string') : [],
+        improvements: Array.isArray(overall.improvements) ? overall.improvements.filter(s => typeof s === 'string') : []
+      },
+      comments: (Array.isArray(parsed.comments) ? parsed.comments : [])
+        .filter(c => c && typeof c === 'object' && c.comment)
+        .map((c, index) => ({
+          id: `rev_${String(index + 1).padStart(3, '0')}`,
+          quote: c.quote || '',
+          kind: validKinds.includes(c.kind) ? c.kind : 'suggestion',
+          comment: c.comment
+        }))
+    };
   }
 
   /**
@@ -98,14 +342,15 @@ Focus areas: ${activeFocus}`;
 
     prompt += `
 
-IMPORTANT: Return your suggestions as a JSON object with this exact structure:
+IMPORTANT: Return your response as a JSON object with this exact structure:
 {
+  "overview": "2-4 sentences of overall feedback on the document: your honest assessment of what works and the biggest opportunities to improve it",
   "suggestions": [
     {
       "id": "sug_001",
       "type": "replace|delete|insert|comment_only",
       "priority": "high|medium|low",
-      "category": "grammar|clarity|conciseness|tone|structure|spelling|punctuation",
+      "category": "grammar|clarity|conciseness|tone|structure|spelling|punctuation|feedback",
       "original_text": "the exact text to change (copy exactly from the document)",
       "suggested_text": "the replacement text (or empty for delete, or new text for insert)",
       "context_before": "10-20 characters before the text for unique identification",
@@ -122,7 +367,7 @@ Guidelines for suggestions:
 - Keep explanations concise (1-2 sentences)
 - Assign priority: high for errors, medium for clarity issues, low for style preferences
 - For "insert" type, original_text should be the text immediately before where to insert
-- For "comment_only" type, original_text is what the comment refers to, suggested_text can be empty
+- Beyond concrete edits, also include 2-5 "comment_only" items with higher-level feedback that has no single fix: structure, argument, flow, missing context, unsupported claims. For these, original_text is the passage the feedback is about (copied exactly), suggested_text is empty, and explanation carries the feedback itself.
 
 Return ONLY the JSON object, no other text.`;
 
@@ -182,7 +427,7 @@ Analyze the document and return your suggestions as JSON.`;
    */
   async sendChatMessage(systemPrompt, messages) {
     const response = await this.createMessage({
-      model: 'claude-opus-4-20250514',
+      model: this.model,
       max_tokens: 2048,
       system: systemPrompt,
       messages: messages
@@ -292,9 +537,11 @@ Analyze the document and return your suggestions as JSON.`;
    * Validate and normalize a parsed suggestions object
    */
   normalizeSuggestions(parsed) {
+    const overview = typeof parsed.overview === 'string' ? parsed.overview.trim() : '';
+
     if (!parsed.suggestions || !Array.isArray(parsed.suggestions)) {
       console.warn('Response missing suggestions array:', parsed);
-      return { suggestions: [] };
+      return { overview, suggestions: [] };
     }
 
     const validSuggestions = parsed.suggestions
@@ -314,7 +561,7 @@ Analyze the document and return your suggestions as JSON.`;
       .filter(s => s.original_text || s.type === 'insert');
 
     console.log(`Parsed ${validSuggestions.length} valid suggestions`);
-    return { suggestions: validSuggestions };
+    return { overview, suggestions: validSuggestions };
   }
 
   /**

@@ -856,3 +856,379 @@ main {
 .hidden {
   display: none !important;
 }
+
+/* Feedback controls (model + persona selectors) */
+.feedback-controls {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.control-field {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.control-label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #888;
+}
+
+.feedback-controls select {
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 12px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  background: #fafafa;
+  color: #333;
+  cursor: pointer;
+}
+
+.feedback-controls select:hover {
+  border-color: #b5a3f0;
+}
+
+.feedback-controls select:focus {
+  outline: none;
+  border-color: #6b4ce6;
+}
+
+/* Action buttons row */
+.action-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.action-buttons .primary-btn {
+  flex: 1;
+}
+
+.primary-btn.review-btn {
+  background: linear-gradient(135deg, #0d9488 0%, #14b8a6 100%);
+}
+
+.primary-btn.review-btn:hover {
+  background: linear-gradient(135deg, #0b7c72 0%, #10a396 100%);
+  box-shadow: 0 4px 12px rgba(13, 148, 136, 0.3);
+}
+
+.primary-btn.review-btn:disabled {
+  background: #ccc;
+}
+
+/* Review results */
+#review-section {
+  margin-top: 12px;
+}
+
+.review-overall {
+  background: #f0fdfa;
+  border: 1px solid #99f6e4;
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.review-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.review-persona-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: #0d9488;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.review-summary {
+  font-size: 13px;
+  color: #1a1a1a;
+  margin-bottom: 10px;
+}
+
+.review-block h3 {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #666;
+  margin: 8px 0 4px;
+}
+
+.review-block ul {
+  padding-left: 18px;
+  font-size: 12px;
+  color: #333;
+}
+
+.review-block li {
+  margin-bottom: 3px;
+}
+
+.review-comments-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+
+.review-comments-header h3 {
+  font-size: 12px;
+  font-weight: 600;
+  color: #333;
+}
+
+.review-comments-hint {
+  font-size: 10px;
+  color: #999;
+}
+
+.review-comment-card {
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-left: 3px solid #14b8a6;
+  border-radius: 8px;
+  padding: 10px;
+  margin-bottom: 8px;
+}
+
+.review-comment-card.kind-praise { border-left-color: #22c55e; }
+.review-comment-card.kind-question { border-left-color: #3b82f6; }
+.review-comment-card.kind-confusion { border-left-color: #f59e0b; }
+.review-comment-card.kind-suggestion { border-left-color: #14b8a6; }
+.review-comment-card.kind-pushback { border-left-color: #ef4444; }
+
+.review-comment-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.review-kind-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: #f5f5f5;
+  color: #555;
+}
+
+.review-not-posted {
+  font-size: 10px;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 2px 6px;
+  border-radius: 8px;
+}
+
+.review-comment-quote {
+  font-size: 12px;
+  font-style: italic;
+  color: #555;
+  background: #fafafa;
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  overflow-wrap: break-word;
+}
+
+.review-comment-quote:hover {
+  background: #f0ecfd;
+}
+
+.review-comment-text {
+  font-size: 12px;
+  color: #1a1a1a;
+}
+
+.review-comment-card.jumpable {
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.review-comment-card.jumpable:hover {
+  border-color: #b5a3f0;
+  box-shadow: 0 2px 8px rgba(107, 76, 230, 0.12);
+}
+
+/* Doc write status notice */
+.doc-write-notice {
+  margin: 8px 12px 4px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.doc-write-notice.info {
+  background: #eef4ff;
+  border: 1px solid #c5d6f7;
+  color: #2c4a7c;
+}
+
+.doc-write-notice.warning {
+  background: #fff6e5;
+  border: 1px solid #f2d9a4;
+  color: #7a5a13;
+}
+
+.doc-write-notice.hidden {
+  display: none;
+}
+
+/* Overall feedback block above the suggestion list */
+.edits-overview {
+  margin: 4px 12px 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f6f3ff;
+  border: 1px solid #ddd2f7;
+}
+
+.edits-overview.hidden {
+  display: none;
+}
+
+.edits-overview-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #6b4ce6;
+  margin-bottom: 4px;
+}
+
+.edits-overview-body {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #3a2f5c;
+  white-space: pre-wrap;
+}
+
+/* Feedback-only cards (no accept/reject) */
+.suggestion-card.feedback-card {
+  border-left: 3px solid #6b4ce6;
+  background: #fbfaff;
+}
+
+/* Comment replies — threads in the doc waiting on an answer from Claude */
+.comment-replies-section {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid #e0e0e0;
+}
+
+.comment-replies-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.comment-replies-header h3 {
+  font-size: 12px;
+  font-weight: 600;
+  color: #333;
+  margin: 0;
+}
+
+.replies-badge {
+  display: inline-block;
+  min-width: 16px;
+  padding: 1px 5px;
+  margin-left: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: white;
+  background: #6b4ce6;
+  border-radius: 8px;
+  text-align: center;
+}
+
+.comment-replies-status {
+  font-size: 11px;
+  line-height: 1.4;
+  color: #888;
+  margin: 0 0 8px;
+}
+
+.comment-replies-status.ok { color: #16a34a; }
+.comment-replies-status.pending { color: #6b4ce6; }
+.comment-replies-status.error { color: #dc2626; }
+
+.comment-thread-card {
+  background: #fff;
+  border: 1px solid #e0e0e0;
+  border-left: 3px solid #6b4ce6;
+  border-radius: 8px;
+  padding: 10px;
+  margin-bottom: 8px;
+}
+
+.comment-thread-card.replied {
+  border-left-color: #16a34a;
+  background: #fafffb;
+}
+
+.comment-thread-quote {
+  font-size: 11px;
+  font-style: italic;
+  color: #666;
+  border-left: 2px solid #e0e0e0;
+  padding-left: 8px;
+  margin-bottom: 6px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.comment-thread-reply {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #333;
+  margin-bottom: 8px;
+}
+
+.comment-thread-author {
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+.comment-thread-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.comment-thread-result {
+  margin-top: 8px;
+  padding: 8px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #333;
+  background: #f5f3ff;
+  border-radius: 6px;
+  white-space: pre-wrap;
+}
+
+.comment-thread-result.error {
+  color: #dc2626;
+  background: #fef2f2;
+}
+
+#reply-all-btn {
+  width: 100%;
+  margin-top: 4px;
+}

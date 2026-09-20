@@ -61,9 +61,24 @@
                   <textarea id="instructions-input" placeholder="e.g. &quot;Focus on making the tone more professional&quot; or &quot;Check for consistency in technical terminology&quot;" rows="3"></textarea>
                 </div>
               </div>
-              <button id="get-suggestions-btn" class="primary-btn">
-                Get Suggestions from Claude
-              </button>
+              <div class="feedback-controls">
+                <label class="control-field">
+                  <span class="control-label">Model</span>
+                  <select id="model-select" title="Which Claude model to use"></select>
+                </label>
+                <label class="control-field">
+                  <span class="control-label">Reviewer</span>
+                  <select id="persona-select" title="Reviewer persona for reviews"></select>
+                </label>
+              </div>
+              <div class="action-buttons">
+                <button id="get-suggestions-btn" class="primary-btn">
+                  Get Edits
+                </button>
+                <button id="get-review-btn" class="primary-btn review-btn">
+                  Get Review
+                </button>
+              </div>
               <div id="progress-section" class="hidden">
                 <div class="progress-bar">
                   <div class="progress-fill"></div>
@@ -84,6 +99,41 @@
 
             <div id="no-suggestions" class="hidden">
               <p class="message success">Document looks great! No suggestions.</p>
+            </div>
+
+            <!-- Human-like review results -->
+            <div id="review-section" class="hidden">
+              <div class="review-overall">
+                <div class="review-header-row">
+                  <span id="review-persona-badge" class="review-persona-badge"></span>
+                  <button id="clear-review-btn" class="small-btn secondary">Clear</button>
+                </div>
+                <p id="review-summary" class="review-summary"></p>
+                <div id="review-strengths-block" class="review-block">
+                  <h3>What's working</h3>
+                  <ul id="review-strengths"></ul>
+                </div>
+                <div id="review-improvements-block" class="review-block">
+                  <h3>Biggest opportunities</h3>
+                  <ul id="review-improvements"></ul>
+                </div>
+              </div>
+              <div class="review-comments-header">
+                <h3>Margin comments <span id="review-comment-count"></span></h3>
+                <p class="review-comments-hint">Also added as comments in your doc</p>
+              </div>
+              <div id="review-comments"></div>
+            </div>
+
+            <!-- Replies to Claude's comments in the doc -->
+            <div id="comment-replies-section" class="comment-replies-section">
+              <div class="comment-replies-header">
+                <h3>Comment replies <span id="comment-replies-count" class="replies-badge hidden"></span></h3>
+                <button id="check-replies-btn" class="small-btn secondary">Check</button>
+              </div>
+              <p id="comment-replies-status" class="comment-replies-status">Replied to a comment Claude left in the doc? Check for threads waiting on an answer.</p>
+              <div id="comment-threads"></div>
+              <button id="reply-all-btn" class="small-btn hidden">Reply to all</button>
             </div>
           </div>
         </div>

@@ -1,5 +1,7 @@
 // Sidebar UI Controller
 
+import { AVAILABLE_MODELS, DEFAULT_MODEL, REVIEWER_PERSONAS } from '../lib/claude-api.js';
+
 class SidebarController {
   constructor() {
     this.currentDocId = null;
@@ -14,6 +16,7 @@ class SidebarController {
     this.bindElements();
     this.bindEvents();
     this.setupResizeHandler();
+    await this.loadModelSelection();
     await this.checkCurrentTab();
   }
 
@@ -68,6 +71,56 @@ class SidebarController {
     this.toggleInstructionsBtn = document.getElementById('toggle-instructions-btn');
     this.instructionsContent = document.getElementById('instructions-content');
     this.instructionsInput = document.getElementById('instructions-input');
+
+    // Model and persona selectors
+    this.modelSelect = document.getElementById('model-select');
+    this.personaSelect = document.getElementById('persona-select');
+
+    // Review elements
+    this.getReviewBtn = document.getElementById('get-review-btn');
+    this.reviewSection = document.getElementById('review-section');
+    this.reviewPersonaBadge = document.getElementById('review-persona-badge');
+    this.reviewSummary = document.getElementById('review-summary');
+    this.reviewStrengthsBlock = document.getElementById('review-strengths-block');
+    this.reviewStrengths = document.getElementById('review-strengths');
+    this.reviewImprovementsBlock = document.getElementById('review-improvements-block');
+    this.reviewImprovements = document.getElementById('review-improvements');
+    this.reviewComments = document.getElementById('review-comments');
+    this.reviewCommentCount = document.getElementById('review-comment-count');
+    this.clearReviewBtn = document.getElementById('clear-review-btn');
+
+    // Comment reply elements
+    this.checkRepliesBtn = document.getElementById('check-replies-btn');
+    this.commentRepliesCount = document.getElementById('comment-replies-count');
+    this.commentRepliesStatus = document.getElementById('comment-replies-status');
+    this.commentThreads = document.getElementById('comment-threads');
+    this.replyAllBtn = document.getElementById('reply-all-btn');
+
+    this.populateSelectors();
+  }
+
+  populateSelectors() {
+    // Model options
+    AVAILABLE_MODELS.forEach(model => {
+      const option = document.createElement('option');
+      option.value = model.id;
+      option.textContent = model.label;
+      option.title = model.description;
+      this.modelSelect.appendChild(option);
+    });
+
+    // Persona options
+    Object.entries(REVIEWER_PERSONAS).forEach(([key, persona]) => {
+      const option = document.createElement('option');
+      option.value = key;
+      option.textContent = persona.label;
+      this.personaSelect.appendChild(option);
+    });
+  }
+
+  async loadModelSelection() {
+    const { claudeModel } = await chrome.storage.sync.get('claudeModel');
+    this.modelSelect.value = AVAILABLE_MODELS.some(m => m.id === claudeModel) ? claudeModel : DEFAULT_MODEL;
   }
 
   bindEvents() {
@@ -100,6 +153,26 @@ class SidebarController {
     // Instructions events
     this.toggleInstructionsBtn.addEventListener('click', () => this.toggleInstructions());
     this.instructionsInput.addEventListener('input', () => this.saveInstructions());
+
+    // Model selection — saved to sync storage so the service worker picks it up
+    this.modelSelect.addEventListener('change', () => {
+      chrome.storage.sync.set({ claudeModel: this.modelSelect.value });
+    });
+
+    // Keep the model select in sync if it changes from the options page
+    chrome.storage.onChanged.addListener((changes, namespace) => {
+      if (namespace === 'sync' && changes.claudeModel) {
+        this.modelSelect.value = changes.claudeModel.newValue || DEFAULT_MODEL;
+      }
+    });
+
+    // Review events
+    this.getReviewBtn.addEventListener('click', () => this.getReview());
+    this.clearReviewBtn.addEventListener('click', () => this.clearReview());
+
+    // Comment replies
+    this.checkRepliesBtn.addEventListener('click', () => this.checkCommentReplies());
+    this.replyAllBtn.addEventListener('click', () => this.replyToAllThreads());
 
     // Listen for messages from background and content script
     chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -236,6 +309,7 @@ class SidebarController {
   async getSuggestions() {
     try {
       this.getSuggestionsBtn.disabled = true;
+      this.getReviewBtn.disabled = true;
       this.progressSection.classList.remove('hidden');
       this.suggestionsSection.classList.add('hidden');
       this.noSuggestions.classList.add('hidden');
@@ -259,11 +333,14 @@ class SidebarController {
 
       this.suggestions = response.suggestions || [];
       this.displaySuggestions();
+      this.showDocWriteNotice(response.docWrite);
+      this.showEditsOverview(response.overview);
     } catch (error) {
       console.error('Error getting suggestions:', error);
       this.showError(error.message);
     } finally {
       this.getSuggestionsBtn.disabled = false;
+      this.getReviewBtn.disabled = false;
       this.progressSection.classList.add('hidden');
     }
   }
@@ -271,6 +348,287 @@ class SidebarController {
   updateProgress(percent, text) {
     this.progressFill.style.width = `${percent}%`;
     this.progressText.textContent = text;
+  }
+
+  // Review methods
+
+  async getReview() {
+    try {
+      this.getReviewBtn.disabled = true;
+      this.getSuggestionsBtn.disabled = true;
+      this.progressSection.classList.remove('hidden');
+      this.reviewSection.classList.add('hidden');
+      this.updateProgress(10, 'Starting review...');
+
+      const persona = this.personaSelect.value || 'balanced';
+
+      const response = await chrome.runtime.sendMessage({
+        type: 'getReview',
+        docId: this.currentDocId,
+        tabId: this.currentTabId,
+        persona,
+        instructions: this.instructionsInput.value.trim() || null
+      });
+
+      if (response.error) {
+        if (response.error === 'auth_required') {
+          this.showView('auth');
+          return;
+        }
+        if (response.error === 'api_key_required') {
+          this.showView('apiKey');
+          return;
+        }
+        throw new Error(response.error);
+      }
+
+      this.displayReview(response.review, persona);
+    } catch (error) {
+      console.error('Error getting review:', error);
+      this.showError(error.message);
+    } finally {
+      this.getReviewBtn.disabled = false;
+      this.getSuggestionsBtn.disabled = false;
+      this.progressSection.classList.add('hidden');
+    }
+  }
+
+  displayReview(review, personaKey) {
+    const personaLabel = REVIEWER_PERSONAS[personaKey]?.label || 'Reviewer';
+    this.reviewPersonaBadge.textContent = `Review by: ${personaLabel}`;
+    this.reviewSummary.textContent = review.overall.summary || '';
+
+    // Strengths
+    this.reviewStrengths.innerHTML = '';
+    review.overall.strengths.forEach(s => {
+      const li = document.createElement('li');
+      li.textContent = s;
+      this.reviewStrengths.appendChild(li);
+    });
+    this.reviewStrengthsBlock.classList.toggle('hidden', review.overall.strengths.length === 0);
+
+    // Improvements
+    this.reviewImprovements.innerHTML = '';
+    review.overall.improvements.forEach(s => {
+      const li = document.createElement('li');
+      li.textContent = s;
+      this.reviewImprovements.appendChild(li);
+    });
+    this.reviewImprovementsBlock.classList.toggle('hidden', review.overall.improvements.length === 0);
+
+    // Margin comments
+    this.reviewComments.innerHTML = '';
+    this.reviewCommentCount.textContent = review.comments.length ? `(${review.comments.length})` : '';
+    review.comments.forEach(comment => {
+      this.reviewComments.appendChild(this.createReviewCommentCard(comment));
+    });
+
+    this.reviewSection.classList.remove('hidden');
+    this.reviewSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  createReviewCommentCard(comment) {
+    const kindMeta = {
+      praise: { emoji: '👏', label: 'Praise' },
+      question: { emoji: '❓', label: 'Question' },
+      confusion: { emoji: '🌀', label: 'Confusion' },
+      suggestion: { emoji: '💡', label: 'Suggestion' },
+      pushback: { emoji: '⚔️', label: 'Pushback' }
+    };
+    const meta = kindMeta[comment.kind] || kindMeta.suggestion;
+
+    const card = document.createElement('div');
+    card.className = `review-comment-card kind-${comment.kind}`;
+
+    const quoteHtml = comment.quote
+      ? `<div class="review-comment-quote">"${this.escapeHtml(comment.quote)}"</div>`
+      : '';
+
+    card.innerHTML = `
+      <div class="review-comment-header">
+        <span class="review-kind-badge kind-${comment.kind}">${meta.emoji} ${meta.label}</span>
+        ${comment.posted === false && comment.quote ? '<span class="review-not-posted" title="Could not anchor this comment in the doc">sidebar only</span>' : ''}
+      </div>
+      ${quoteHtml}
+      <div class="review-comment-text">${this.escapeHtml(comment.comment)}</div>
+    `;
+
+    // Click anywhere on the card to jump to that passage in the doc
+    if (comment.quote) {
+      card.classList.add('jumpable');
+      card.title = 'Click to jump to this text in the document';
+      card.addEventListener('click', () => this.jumpToText(comment.quote));
+    }
+
+    return card;
+  }
+
+  /**
+   * Look for comment threads in the doc where someone replied to Claude and
+   * is waiting on an answer.
+   */
+  async checkCommentReplies() {
+    if (!this.currentDocId) return;
+
+    this.checkRepliesBtn.disabled = true;
+    this.checkRepliesBtn.textContent = 'Checking...';
+    this.commentThreads.innerHTML = '';
+    this.replyAllBtn.classList.add('hidden');
+
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: 'getCommentThreads',
+        docId: this.currentDocId
+      });
+
+      if (response.error) throw new Error(response.error);
+
+      const waiting = (response.threads || []).filter(t => t.needsReply);
+      this.renderCommentThreads(waiting);
+    } catch (error) {
+      console.error('Error checking comment replies:', error);
+      this.setRepliesStatus(`Couldn't check comments: ${error.message}`, 'error');
+      this.commentRepliesCount.classList.add('hidden');
+    } finally {
+      this.checkRepliesBtn.disabled = false;
+      this.checkRepliesBtn.textContent = 'Check';
+    }
+  }
+
+  renderCommentThreads(threads) {
+    this.commentThreads.innerHTML = '';
+
+    if (!threads.length) {
+      this.setRepliesStatus('No comment threads are waiting on a reply.', 'ok');
+      this.commentRepliesCount.classList.add('hidden');
+      this.replyAllBtn.classList.add('hidden');
+      return;
+    }
+
+    this.setRepliesStatus(
+      `${threads.length} thread${threads.length === 1 ? '' : 's'} waiting on a reply from Claude.`,
+      'pending'
+    );
+    this.commentRepliesCount.textContent = threads.length;
+    this.commentRepliesCount.classList.remove('hidden');
+
+    threads.forEach(thread => {
+      this.commentThreads.appendChild(this.createThreadCard(thread));
+    });
+
+    this.replyAllBtn.classList.toggle('hidden', threads.length < 2);
+  }
+
+  createThreadCard(thread) {
+    const card = document.createElement('div');
+    card.className = 'comment-thread-card';
+    card.dataset.threadId = thread.id;
+
+    const last = thread.lastPost || {};
+    const quoteHtml = thread.quote
+      ? `<div class="comment-thread-quote">"${this.escapeHtml(thread.quote)}"</div>`
+      : '';
+
+    card.innerHTML = `
+      ${quoteHtml}
+      <div class="comment-thread-reply">
+        <span class="comment-thread-author">${this.escapeHtml(last.author || 'Author')}</span>
+        <span class="comment-thread-text">${this.escapeHtml(last.content || '')}</span>
+      </div>
+      <div class="comment-thread-actions">
+        <button class="small-btn reply-btn">Reply</button>
+        ${thread.quote ? '<button class="small-btn secondary jump-btn">Show in doc</button>' : ''}
+      </div>
+      <div class="comment-thread-result hidden"></div>
+    `;
+
+    card.querySelector('.reply-btn').addEventListener('click', () => this.replyToThread(thread.id, card));
+    card.querySelector('.jump-btn')?.addEventListener('click', () => this.jumpToText(thread.quote));
+
+    return card;
+  }
+
+  /**
+   * Have Claude draft and post a reply into one thread. The reply goes
+   * straight into the doc, same as the review comments do.
+   */
+  async replyToThread(threadId, card) {
+    const btn = card.querySelector('.reply-btn');
+    const result = card.querySelector('.comment-thread-result');
+
+    btn.disabled = true;
+    btn.textContent = 'Writing...';
+
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: 'replyToCommentThread',
+        docId: this.currentDocId,
+        threadId,
+        tabId: this.currentTabId,
+        persona: this.personaSelect.value,
+        instructions: this.instructionsInput.value.trim() || null
+      });
+
+      if (response.error) throw new Error(response.error);
+
+      card.classList.add('replied');
+      result.textContent = response.reply;
+      result.classList.remove('hidden');
+      btn.textContent = 'Posted to doc';
+      return true;
+    } catch (error) {
+      console.error('Error replying to thread:', error);
+      result.textContent = `Couldn't reply: ${error.message}`;
+      result.classList.remove('hidden');
+      result.classList.add('error');
+      btn.disabled = false;
+      btn.textContent = 'Retry';
+      return false;
+    }
+  }
+
+  async replyToAllThreads() {
+    const cards = Array.from(this.commentThreads.querySelectorAll('.comment-thread-card:not(.replied)'));
+    if (!cards.length) return;
+
+    this.replyAllBtn.disabled = true;
+    this.replyAllBtn.textContent = 'Replying...';
+
+    let posted = 0;
+    // Sequential on purpose: each reply is an API write to the user's doc
+    for (const card of cards) {
+      const ok = await this.replyToThread(card.dataset.threadId, card);
+      if (ok) posted++;
+    }
+
+    this.replyAllBtn.disabled = false;
+    this.replyAllBtn.textContent = 'Reply to all';
+    this.replyAllBtn.classList.add('hidden');
+    this.setRepliesStatus(
+      `Posted ${posted} of ${cards.length} replies to the doc.`,
+      posted === cards.length ? 'ok' : 'error'
+    );
+  }
+
+  setRepliesStatus(text, state) {
+    this.commentRepliesStatus.textContent = text;
+    this.commentRepliesStatus.className = `comment-replies-status ${state || ''}`.trim();
+  }
+
+  async jumpToText(text) {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab) {
+        await chrome.tabs.sendMessage(tab.id, { type: 'scrollToText', text });
+      }
+    } catch (error) {
+      console.error('Error jumping to text:', error);
+    }
+  }
+
+  clearReview() {
+    this.reviewSection.classList.add('hidden');
+    this.reviewComments.innerHTML = '';
   }
 
   displaySuggestions() {
@@ -289,18 +647,101 @@ class SidebarController {
     });
   }
 
+  /**
+   * Show how the suggestions were written into the doc (native suggested
+   * edits vs. highlight fallback) and surface any write failures, so API
+   * errors don't disappear silently into the service worker console.
+   */
+  showDocWriteNotice(docWrite) {
+    let notice = document.getElementById('doc-write-notice');
+    if (!notice) {
+      notice = document.createElement('div');
+      notice.id = 'doc-write-notice';
+      notice.className = 'doc-write-notice';
+      this.suggestionsSection.insertBefore(notice, this.suggestionsSection.firstChild);
+    }
+
+    if (!docWrite || this.suggestions.length === 0) {
+      notice.classList.add('hidden');
+      return;
+    }
+
+    const failed = (docWrite.editsFailed || 0) + (docWrite.commentsFailed || 0);
+    const parts = [];
+    let level = 'info';
+
+    if (docWrite.suggested > 0) {
+      parts.push(`${docWrite.suggested} edit${docWrite.suggested === 1 ? '' : 's'} added as suggested edits in the doc.`);
+    } else if (docWrite.highlighted > 0) {
+      parts.push(`${docWrite.highlighted} edit${docWrite.highlighted === 1 ? '' : 's'} marked with highlights and comments. Native Google Docs suggestions need the Docs API Developer Preview, which isn't enabled for your Google account/project.`);
+    }
+    if (docWrite.commentsPosted > 0 && docWrite.suggested === 0 && docWrite.highlighted === 0) {
+      parts.push(`${docWrite.commentsPosted} comment${docWrite.commentsPosted === 1 ? '' : 's'} posted to the doc.`);
+    }
+    if (failed > 0) {
+      level = 'warning';
+      parts.push(`${failed} item${failed === 1 ? '' : 's'} could not be written to the doc${docWrite.firstError ? `: ${docWrite.firstError}` : '.'}`);
+    }
+    if (parts.length === 0) {
+      level = 'warning';
+      parts.push('Nothing was written to the doc — check the extension service worker console for errors.');
+    }
+
+    notice.textContent = parts.join(' ');
+    notice.classList.remove('hidden', 'info', 'warning');
+    notice.classList.add(level);
+  }
+
+  /**
+   * Show Claude's overall assessment above the suggestion list (it's also
+   * posted as a comment at the top of the doc).
+   */
+  showEditsOverview(overview) {
+    let el = document.getElementById('edits-overview');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'edits-overview';
+      el.className = 'edits-overview';
+      const notice = document.getElementById('doc-write-notice');
+      this.suggestionsSection.insertBefore(el, notice ? notice.nextSibling : this.suggestionsSection.firstChild);
+    }
+
+    if (!overview) {
+      el.classList.add('hidden');
+      return;
+    }
+
+    el.innerHTML = `<div class="edits-overview-label">🤖 Overall feedback</div>`;
+    const body = document.createElement('div');
+    body.className = 'edits-overview-body';
+    body.textContent = overview;
+    el.appendChild(body);
+    el.classList.remove('hidden');
+  }
+
   createSuggestionCard(suggestion, index) {
     const card = document.createElement('div');
     card.className = 'suggestion-card';
     card.dataset.index = index;
     card.dataset.id = suggestion.id;
 
+    const isFeedback = suggestion.type === 'comment_only';
+    if (isFeedback) card.classList.add('feedback-card');
     const typeClass = suggestion.category?.toLowerCase() || '';
     const priorityClass = suggestion.priority?.toLowerCase() || 'medium';
 
+    // Feedback-only items have nothing to accept or reject in the doc
+    const actionsHtml = isFeedback
+      ? `<button class="small-btn discuss-btn">Discuss</button>
+         <button class="small-btn dismiss-btn secondary" title="Dismiss this feedback">Dismiss</button>`
+      : `<button class="small-btn accept-btn">Accept</button>
+         <button class="small-btn reject-btn">Reject</button>
+         <button class="small-btn discuss-btn">Discuss</button>
+         <button class="small-btn dismiss-btn secondary" title="Dismiss without changing the document">Dismiss</button>`;
+
     card.innerHTML = `
       <div class="suggestion-header">
-        <span class="suggestion-type ${typeClass}">${suggestion.category || suggestion.type}</span>
+        <span class="suggestion-type ${typeClass}">${isFeedback ? '💬 feedback' : (suggestion.category || suggestion.type)}</span>
         <span class="suggestion-priority ${priorityClass}">${suggestion.priority || ''}</span>
       </div>
       <div class="suggestion-content">
@@ -308,12 +749,7 @@ class SidebarController {
         ${suggestion.suggested_text ? `<div class="suggestion-replacement">${this.escapeHtml(suggestion.suggested_text)}</div>` : ''}
       </div>
       <div class="suggestion-explanation">${this.escapeHtml(suggestion.explanation)}</div>
-      <div class="suggestion-actions">
-        <button class="small-btn accept-btn">Accept</button>
-        <button class="small-btn reject-btn">Reject</button>
-        <button class="small-btn discuss-btn">Discuss</button>
-        <button class="small-btn dismiss-btn secondary" title="Dismiss without changing the document">Dismiss</button>
-      </div>
+      <div class="suggestion-actions">${actionsHtml}</div>
     `;
 
     // Click on card body to jump to text in document
@@ -321,9 +757,9 @@ class SidebarController {
     card.querySelector('.suggestion-content').style.cursor = 'pointer';
     card.querySelector('.suggestion-content').title = 'Click to jump to this text in the document';
 
-    // Bind accept/reject/discuss/dismiss buttons
-    card.querySelector('.accept-btn').addEventListener('click', () => this.acceptSuggestion(index));
-    card.querySelector('.reject-btn').addEventListener('click', () => this.rejectSuggestion(index));
+    // Bind action buttons
+    card.querySelector('.accept-btn')?.addEventListener('click', () => this.acceptSuggestion(index));
+    card.querySelector('.reject-btn')?.addEventListener('click', () => this.rejectSuggestion(index));
     card.querySelector('.discuss-btn').addEventListener('click', () => this.discussSuggestion(index));
     card.querySelector('.dismiss-btn').addEventListener('click', () => this.dismissSuggestion(index));
 
@@ -357,7 +793,15 @@ class SidebarController {
         throw new Error(response.error);
       }
 
-      if (response.alreadyModified) {
+      if (response.manualAction) {
+        // Programmatic accept isn't available for this account —
+        // the suggestion is live in the doc, point the user at its ✓ button
+        card.classList.remove('accepted');
+        card.classList.add('modified');
+        card.querySelector('.suggestion-actions').innerHTML =
+          '<span class="modified-label">Click ✓ on this suggestion in the doc to accept</span>';
+        this.recordFeedback(suggestion, 'accepted');
+      } else if (response.alreadyModified) {
         card.classList.remove('accepted');
         card.classList.add('modified');
         card.querySelector('.suggestion-actions').innerHTML =
@@ -393,7 +837,15 @@ class SidebarController {
         suggestion: suggestion
       });
 
-      if (response.alreadyModified) {
+      if (response.manualAction) {
+        // Programmatic reject isn't available for this account —
+        // the suggestion is live in the doc, point the user at its ✗ button
+        card.classList.remove('rejected');
+        card.classList.add('modified');
+        card.querySelector('.suggestion-actions').innerHTML =
+          '<span class="modified-label">Click ✗ on this suggestion in the doc to reject</span>';
+        this.recordFeedback(suggestion, 'rejected');
+      } else if (response.alreadyModified) {
         card.classList.remove('rejected');
         card.classList.add('modified');
         card.querySelector('.suggestion-actions').innerHTML =
@@ -529,7 +981,7 @@ Can you explain more about why this change would improve the document?`;
   }
 
   async acceptAll() {
-    const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected):not(.modified):not(.dismissed)');
+    const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected):not(.modified):not(.dismissed):not(.feedback-card)');
     for (const card of pendingCards) {
       const index = parseInt(card.dataset.index);
       await this.acceptSuggestion(index);
@@ -537,7 +989,7 @@ Can you explain more about why this change would improve the document?`;
   }
 
   async rejectAll() {
-    const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected):not(.modified):not(.dismissed)');
+    const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected):not(.modified):not(.dismissed):not(.feedback-card)');
     for (const card of pendingCards) {
       const index = parseInt(card.dataset.index);
       await this.rejectSuggestion(index);
@@ -601,14 +1053,12 @@ Can you explain more about why this change would improve the document?`;
     // Save selection before clearing
     const selectionForMessage = this.currentSelection;
 
-    // Build the full message with selection context if present
+    // Build the full message with selection context if present. The whole
+    // document always goes along as context (the background marks the selected
+    // passage inline), so a question about one line is answered in context.
     let fullMessage = message;
-    let useWholeDoc = false;
     if (selectionForMessage) {
-      fullMessage = `Regarding this selected text from the document:\n"${selectionForMessage}"\n\n${message}`;
-    } else {
-      // No selection - will use whole document as context
-      useWholeDoc = true;
+      fullMessage = `Regarding this selected passage from the document (marked in place in the document context):\n"${selectionForMessage}"\n\n${message}`;
     }
 
     // Clear input and selection
@@ -625,7 +1075,7 @@ Can you explain more about why this change would improve the document?`;
       const truncatedSelection = selectionForMessage.length > 50
         ? selectionForMessage.substring(0, 50) + '...'
         : selectionForMessage;
-      this.addMessageToUI('user', message, `Re: "${truncatedSelection}"`);
+      this.addMessageToUI('user', message, `Re: "${truncatedSelection}" — in full document context`);
     } else {
       this.addMessageToUI('user', message, 'Context: Entire document');
     }
@@ -643,7 +1093,7 @@ Can you explain more about why this change would improve the document?`;
         tabId: this.currentTabId,
         message: fullMessage,
         suggestions: this.suggestions,
-        useWholeDoc: useWholeDoc,
+        selection: selectionForMessage || null,
         instructions: this.instructionsInput.value.trim() || null
       });
 

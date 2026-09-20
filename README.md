@@ -5,10 +5,15 @@ A Chrome extension that lets Claude review Google Docs and suggest edits like a 
 ## Features
 
 - **Document Analysis**: Analyzes Google Docs content for grammar, clarity, conciseness, and tone
-- **Inline Highlighting**: Highlights suggested changes directly in the document
-- **Comments**: Adds Google Docs comments explaining each suggestion
+- **Human-Like Reviews**: Get a whole-document review from a chosen reviewer persona (balanced editor, tough editor, supportive peer, target reader, or subject-matter expert) — an overall assessment in the sidebar plus margin comments anchored to passages in the doc
+- **Model Selection**: Choose which Claude model to use (Opus 4.8, Sonnet 5, or Haiku 4.5) from Settings or the sidebar
+- **Native Suggested Edits**: Claude's edits appear as real Google Docs suggestions (strikethrough + suggested text), exactly like a human collaborator in Suggesting mode — accept or reject them in the doc or from the sidebar. Requires the [Docs API Developer Preview](https://developers.google.com/workspace/preview); falls back to inline highlighting plus explanatory comments otherwise (the sidebar tells you which mode was used).
+- **Comments**: Explains each suggested edit as a reply inside the suggestion's own thread (same margin card as the change, via the preview `AddCommentReplyRequest` with `suggestionId`); falls back to a comment anchored to the passage, then to Drive API quoted comments
+- **Clear AI Attribution**: Suggestions and comments are authored by your Google account (that's how OAuth works), so every comment is prefixed with "🤖 Claude (AI)" to make its origin unmistakable to collaborators
+- **High-Level Feedback**: Alongside concrete edits, the edit pass posts an overall assessment as a comment at the top of the doc, plus passage-anchored feedback comments (structure, argument, flow) that don't propose a specific text change
 - **Chat Interface**: Discuss suggestions or ask questions about your document
-- **Selection Support**: Select text and ask Claude about specific passages
+- **Selection Support**: Select text and ask Claude about specific passages, always with the whole document as context
+- **Comment Threads**: Reply to Claude's comments in the doc and have it answer back in the same margin thread
 - **Multi-Tab Support**: Works with Google Docs' tab feature (multiple tabs within a single document)
 
 ## Architecture
@@ -104,15 +109,47 @@ google-docs-claude-editor/
 
 1. Open a Google Doc
 2. Open the extension sidebar
-3. Click **Get Suggestions**
+3. Click **Get Edits**
 4. Wait for Claude to analyze the document
 5. Suggestions appear in the sidebar and are highlighted in the document
 
+### Getting a Human-Like Review
+
+1. Pick a **Reviewer** persona in the sidebar (e.g. Tough editor, Target reader)
+2. Optionally add feedback instructions ("focus on the argument in section 2")
+3. Click **Get Review**
+4. Claude reads the whole document and returns an overall assessment (summary, what's working, biggest opportunities) in the sidebar
+5. Margin comments (praise, questions, confusion, suggestions, pushback) are added as Google Docs comments anchored to the relevant passages — click a quote in the sidebar to jump to it
+
+### Replying to Comment Threads
+
+When you reply to a comment Claude left in the doc, it can answer you back in the
+same margin thread.
+
+1. Reply to one of Claude's comments in the Google Doc as you would to any collaborator
+2. In the sidebar's **Comment replies** section, click **Check**
+3. Threads waiting on an answer are listed with the passage and your reply
+4. Click **Reply** on a thread (or **Reply to all**) — Claude drafts an answer and posts it into the thread
+
+Claude sees the whole document plus the full back-and-forth of that thread, with the
+commented passage marked in place, so it answers what you actually said rather than
+restating its original comment. It only continues threads it is already part of —
+comment conversations between humans are left alone — and it won't reply twice in a
+row, so there's no loop.
+
+### Choosing a Model
+
+Use the **Model** dropdown in the sidebar (or the Claude Model section in Settings) to switch between Opus 4.8 (most capable), Sonnet 5 (balanced), and Haiku 4.5 (fastest/cheapest). The choice applies to edits, reviews, and chat.
+
 ### Working with Suggestions
 
-- **Accept**: Applies the suggested change to the document
-- **Reject**: Removes the highlight, keeps original text
+Suggestions are written into the document as native Google Docs suggested edits, so you can accept/reject them with the ✓/✗ buttons in the doc like any collaborator's suggestions. The sidebar buttons also work:
+
+- **Accept**: Accepts the suggested edit in the document
+- **Reject**: Rejects the suggested edit, keeps original text
 - **Discuss**: Opens the chat to ask questions about the suggestion
+
+Programmatic accept/reject uses Docs API endpoints that are currently in Google's Developer Preview program. If your account isn't enrolled, the sidebar will point you to the suggestion's ✓/✗ buttons in the doc instead.
 
 ### Using Selection
 
@@ -121,7 +158,17 @@ google-docs-claude-editor/
 3. Click **Get Selection** in the sidebar
 4. Type your question about the selected text
 
+Claude always receives the whole document alongside your question, with the selected
+passage marked in place and its position (paragraph number, position in the document)
+called out — so a question about one line is answered in the context of everything
+around it, not as standalone text. Very long documents send a large excerpt centered
+on the selection instead of the full text.
+
 > **Note**: Google Docs uses canvas rendering, so standard text selection detection doesn't work. The extension reads from your clipboard instead.
+
+> **Note**: If the copied text doesn't match the document character-for-character (extra
+> whitespace, edits since copying), the extension falls back to whitespace- and
+> case-insensitive matching, then to matching the opening of the selection.
 
 ### Multi-Tab Documents
 
@@ -171,6 +218,10 @@ The extension detects which tab you're viewing in a Google Doc (via the `?tab=t.
 - Fetch with `?includeTabsContent=true` to get tab content
 - Range/location objects need `tabId` property for multi-tab documents
 - Position indices are per-tab, not document-wide
+- Edits are applied as native suggestions via `batchUpdate` with `writeControl.writeMode: "SUGGEST"`; created suggestion IDs come back in `suggestionResponses[].createdSuggestionIds`
+- Documents are fetched with `?suggestionsViewMode=SUGGESTIONS_INLINE` so indices stay valid for `batchUpdate` while suggestions are pending
+- **All programmatic suggestion/comment features** (`writeControl.writeMode: "SUGGEST"`, `insertComment`, `acceptSuggestion`, `rejectSuggestion`) shipped July 2026 as Workspace **Developer Preview** only — they are absent from the public v1 discovery document and the API rejects them for non-enrolled projects. The extension tries them once, caches the result, and falls back to highlight-plus-comment / manual accept-reject in the doc. To get native suggestions, [apply for the Developer Preview Program](https://developers.google.com/workspace/preview) with your Google Cloud project.
+- Drive API v3 `comments.create` and `comments.update` **require the `fields` query parameter** — omitting it returns 400 and no comment is created (this silently broke all comments before it was fixed)
 
 ## Known Limitations
 

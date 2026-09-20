@@ -302,14 +302,111 @@
     }
   });
 
-  // Scroll to specific text in the document (best effort)
-  function scrollToText(searchText) {
+  // Scroll to specific text in the document.
+  // Google Docs renders text on canvas, so the text isn't in the DOM and
+  // window.find() usually can't see it. Instead, drive Docs' own find bar:
+  // send Ctrl/Cmd+F to the editor's hidden text-event iframe, type the query
+  // into the find input (Docs live-scrolls to the first match), then Escape
+  // to close the bar and leave the cursor at the match.
+  async function scrollToText(searchText) {
     if (!searchText) return;
 
-    // Use browser's find functionality as a workaround
-    // Google Docs uses canvas rendering, so direct text selection is limited
-    if (window.find) {
-      window.find(searchText, false, false, true);
+    const query = normalizeSearchQuery(searchText);
+    if (!query) return;
+
+    const found = await searchViaDocsFindBar(query);
+    if (!found && window.find) {
+      // Fallback for older/non-canvas rendering
+      window.find(query, false, false, true);
+    }
+  }
+
+  // Docs' find is literal, so trim to a short, unambiguous prefix and
+  // normalize whitespace/quotes that often differ between the API text
+  // and what Docs matches.
+  function normalizeSearchQuery(text) {
+    let t = text
+      .replace(/[‘’]/g, "'")
+      .replace(/[“”]/g, '"')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (t.length > 80) {
+      t = t.substring(0, 80);
+      const lastSpace = t.lastIndexOf(' ');
+      if (lastSpace > 40) t = t.substring(0, lastSpace);
+    }
+    return t;
+  }
+
+  // Dispatch a keyboard event that Google Docs will act on. Docs listens on a
+  // hidden contenteditable inside the "texteventtarget" iframe, and reads the
+  // legacy keyCode property (always 0 on constructed events unless overridden).
+  function dispatchDocsKey(target, key, keyCode, { ctrl = false, meta = false } = {}) {
+    for (const type of ['keydown', 'keyup']) {
+      const event = new KeyboardEvent(type, {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: ctrl,
+        metaKey: meta
+      });
+      Object.defineProperty(event, 'keyCode', { get: () => keyCode });
+      Object.defineProperty(event, 'which', { get: () => keyCode });
+      target.dispatchEvent(event);
+    }
+  }
+
+  function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  async function waitFor(getter, timeoutMs = 1500, intervalMs = 50) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const result = getter();
+      if (result) return result;
+      await sleep(intervalMs);
+    }
+    return null;
+  }
+
+  function findVisibleFindBarInput() {
+    const candidates = document.querySelectorAll(
+      '.docs-findbar-input, .docs-findinput-input, #docs-findbar-id input, .docs-findbar input'
+    );
+    for (const el of candidates) {
+      if (el.offsetParent !== null) return el;
+    }
+    return null;
+  }
+
+  async function searchViaDocsFindBar(query) {
+    try {
+      const iframe = document.querySelector('iframe.docs-texteventtarget-iframe');
+      const editorTarget = iframe?.contentDocument?.activeElement
+        || iframe?.contentDocument?.body;
+      if (!editorTarget) return false;
+
+      // Open the find bar (Cmd+F on Mac, Ctrl+F elsewhere)
+      const isMac = navigator.platform.toUpperCase().includes('MAC');
+      dispatchDocsKey(editorTarget, 'f', 70, { ctrl: !isMac, meta: isMac });
+
+      const input = await waitFor(findVisibleFindBarInput);
+      if (!input) return false;
+
+      // Type the query — Docs live-searches on input and scrolls to the match
+      input.focus();
+      input.value = query;
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+
+      // Give Docs a moment to scroll, then close the bar so the doc has focus
+      await sleep(700);
+      dispatchDocsKey(input, 'Escape', 27);
+      return true;
+    } catch (error) {
+      console.warn('Docs find-bar navigation failed:', error);
+      return false;
     }
   }
 
