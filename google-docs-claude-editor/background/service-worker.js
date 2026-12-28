@@ -4,7 +4,7 @@
 import { GoogleDocsAPI } from '../lib/google-api.js';
 import { ClaudeAPI, DEFAULT_MODEL } from '../lib/claude-api.js';
 import { DocumentParser } from '../lib/document-parser.js';
-import { ChatManager } from '../lib/chat-manager.js';
+import { ChatManager, conversationKey } from '../lib/chat-manager.js';
 import { StyleManager } from '../lib/style-manager.js';
 
 // Initialize API clients
@@ -405,7 +405,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
     suggestionCache.set(docId, validatedSuggestions);
 
     // Store context in chat manager for later discussions
-    const contextDocId = tabId ? `${docId}:${tabId}` : docId;
+    const contextDocId = conversationKey(docId, tabId);
     chatManager.setDocumentContext(contextDocId, {
       text: parsed.text,
       title: parsed.title,
@@ -502,7 +502,7 @@ async function getReview(docId, tabId = null, { persona = 'balanced', instructio
     }
 
     // Store context so the chat can discuss the review
-    const contextKey = tabId ? `${docId}:${tabId}` : docId;
+    const contextKey = conversationKey(docId, tabId);
     chatManager.setDocumentContext(contextKey, {
       text: parsed.text,
       title: parsed.title,
@@ -835,7 +835,7 @@ async function replyToCommentThread(docId, threadId, tabId = null, { persona = '
       return { error: 'Claude already has the last word in that thread' };
     }
 
-    const contextKey = tabId ? `${docId}:${tabId}` : docId;
+    const contextKey = conversationKey(docId, tabId);
     await ensureDocumentContext(contextKey, docId, tabId);
     const conversation = chatManager.getConversation(contextKey);
 
@@ -870,15 +870,10 @@ async function replyToCommentThread(docId, threadId, tabId = null, { persona = '
  * Handle chat message
  */
 async function handleChatMessage(docId, userMessage, suggestions, tabId = null, { instructions = null, selection = null } = {}) {
-  try {
-    // Ensure Claude API is initialized
+  const contextKey = conversationKey(docId, tabId);
+  return chatManager.sendMessage(contextKey, userMessage, selection, async messages => {
     await initClaudeApi();
-    if (!claudeApi) {
-      return { error: 'API key not configured' };
-    }
-
-    // Use combined key for tab-aware context
-    const contextKey = tabId ? `${docId}:${tabId}` : docId;
+    if (!claudeApi) throw new Error('API key not configured');
 
     // Every chat turn gets the whole document as context — including turns
     // about a selected passage, which only makes sense read in context.
@@ -894,27 +889,11 @@ async function handleChatMessage(docId, userMessage, suggestions, tabId = null, 
       chatManager.setDocumentContext(contextKey, { instructions });
     }
 
-    // Add user message to history
-    chatManager.addMessage(contextKey, 'user', userMessage);
-
     // Build system prompt with document context and style
     const styleContext = await styleManager.buildStyleContext();
     const systemPrompt = chatManager.buildSystemPrompt(contextKey, styleContext || null, { selection });
-
-    // Get conversation messages
-    const messages = chatManager.getMessages(contextKey);
-
-    // Send to Claude
-    const reply = await claudeApi.sendChatMessage(systemPrompt, messages);
-
-    // Add assistant response to history
-    chatManager.addMessage(contextKey, 'assistant', reply);
-
-    return { reply };
-  } catch (error) {
-    console.error('Error in chat:', error);
-    return { error: error.message };
-  }
+    return claudeApi.sendChatMessage(systemPrompt, messages);
+  });
 }
 
 /**
@@ -976,13 +955,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
 
       case 'getChatHistory': {
-        const historyKey = message.tabId ? `${message.docId}:${message.tabId}` : message.docId;
-        return { history: chatManager.getHistory(historyKey) };
+        const historyKey = conversationKey(message.docId, message.tabId);
+        return { history: await chatManager.getHistory(historyKey) };
       }
 
       case 'clearChatHistory': {
-        const clearKey = message.tabId ? `${message.docId}:${message.tabId}` : message.docId;
-        chatManager.clearConversation(clearKey);
+        const clearKey = conversationKey(message.docId, message.tabId);
+        await chatManager.clearConversation(clearKey);
         return { success: true };
       }
 
@@ -1045,7 +1024,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
   };
 
-  handleAsync().then(sendResponse);
+  handleAsync().then(sendResponse, error => sendResponse({ error: error.message }));
   return true; // Indicates async response
 });
 

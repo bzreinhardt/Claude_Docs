@@ -121,6 +121,14 @@ google-docs-claude-editor/
 4. Claude reads the whole document and returns an overall assessment (summary, what's working, biggest opportunities) in the sidebar
 5. Margin comments (praise, questions, confusion, suggestions, pushback) are added as Google Docs comments anchored to the relevant passages — click a quote in the sidebar to jump to it
 
+### Continuing a chat
+
+Ask a follow-up in **Chat** or reopen the sidebar to pick up where you left off.
+Each Docs tab has a separate conversation. The last 20 completed exchanges,
+including selected passages, are saved locally in this Chrome profile and sent
+with your next question. The extension fetches document text separately.
+The trash button clears only the current Docs tab's chat.
+
 ### Replying to Comment Threads
 
 When you reply to a comment Claude left in the doc, it can answer you back in the

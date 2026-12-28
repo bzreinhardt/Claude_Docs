@@ -1,9 +1,12 @@
 // Sidebar UI Controller
+import { conversationKey } from '../lib/chat-manager.js';
 
 import { AVAILABLE_MODELS, DEFAULT_MODEL, REVIEWER_PERSONAS } from '../lib/claude-api.js';
 
 class SidebarController {
   constructor() {
+    this.tabCheck = 0;
+    this.documentVersion = 0;
     this.currentDocId = null;
     this.currentTabId = null;
     this.currentTabName = null;
@@ -56,6 +59,8 @@ class SidebarController {
 
     // Chat elements
     this.chatMessages = document.getElementById('chat-messages');
+    this.chatWelcome = this.chatMessages.innerHTML;
+    this.chatStatus = document.getElementById('chat-status');
     this.chatInput = document.getElementById('chat-input');
     this.sendBtn = document.getElementById('send-btn');
     this.clearChatBtn = document.getElementById('clear-chat-btn');
@@ -161,6 +166,12 @@ class SidebarController {
 
     // Keep the model select in sync if it changes from the options page
     chrome.storage.onChanged.addListener((changes, namespace) => {
+      // Another window may have continued or cleared this chat.
+      if (namespace === 'local' && this.currentDocId && !this.sendBtn.disabled) {
+        const key = conversationKey(this.currentDocId, this.currentTabId);
+        const change = changes[`chat:${key}`];
+        if (change) this.renderHistory(change.newValue || []);
+      }
       if (namespace === 'sync' && changes.claudeModel) {
         this.modelSelect.value = changes.claudeModel.newValue || DEFAULT_MODEL;
       }
@@ -225,8 +236,10 @@ class SidebarController {
   }
 
   async checkCurrentTab() {
+    const check = ++this.tabCheck;
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (check !== this.tabCheck) return;
 
       if (!tab?.url || !tab.url.includes('docs.google.com/document')) {
         this.showView('notDocs');
@@ -234,7 +247,7 @@ class SidebarController {
       }
 
       // Extract document ID from URL
-      const match = tab.url.match(/\/document\/d\/([a-zA-Z0-9-_]+)/);
+      const match = tab.url.match(/\/document\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/);
       if (!match) {
         this.showView('notDocs');
         return;
@@ -246,26 +259,39 @@ class SidebarController {
       const url = new URL(tab.url);
       const newTabId = url.searchParams.get('tab') || null;
 
-      // If document changed, clear chat
-      if (this.currentDocId && this.currentDocId !== newDocId) {
-        await this.clearChat();
+      // Reset only the view. A document's saved chat survives navigation.
+      if (conversationKey(newDocId, newTabId) !== conversationKey(this.currentDocId, this.currentTabId)) {
+        this.documentVersion++;
+        this.currentDocId = newDocId;
+        this.currentTabId = newTabId;
+        this.currentTabName = null;
+        this.chatInput.value = '';
+        this.autoResizeInput();
+        this.clearSelection();
+        this.chatMessages.innerHTML = '';
+        this.chatStatus.textContent = 'Loading chat…';
+        this.suggestions = [];
+        this.suggestionCount.textContent = '';
+        this.suggestionsSection.classList.add('hidden');
+        this.suggestionsList.replaceChildren();
+        this.noSuggestions.classList.add('hidden');
+        this.clearReview();
+        this.instructionsInput.value = '';
+        this.loadChatHistory();
+        this.loadInstructions().catch(error => console.error('Could not load instructions:', error));
       }
-
-      // If tab changed within the same document, update suggestions
-      const tabChanged = this.currentTabId !== newTabId;
-
-      this.currentDocId = newDocId;
-      this.currentTabId = newTabId;
 
       // Try to get tab name from content script
       try {
         const response = await chrome.tabs.sendMessage(tab.id, { type: 'getDocumentInfo' });
+        if (check !== this.tabCheck) return;
         if (response?.tabName) {
           this.currentTabName = response.tabName;
         }
       } catch (e) {
         // Content script might not be ready
       }
+      if (check !== this.tabCheck) return;
 
       // Update display
       let titleText = tab.title.replace(' - Google Docs', '');
@@ -284,12 +310,9 @@ class SidebarController {
         return;
       }
 
-      this.showView('main');
-
-      // Load chat history and saved instructions
-      await this.loadChatHistory();
-      await this.loadInstructions();
+      if (check === this.tabCheck) this.showView('main');
     } catch (error) {
+      if (check !== this.tabCheck) return;
       console.error('Error checking tab:', error);
       this.showError('Failed to detect document');
     }
@@ -307,6 +330,7 @@ class SidebarController {
   }
 
   async getSuggestions() {
+    const version = this.documentVersion;
     try {
       this.getSuggestionsBtn.disabled = true;
       this.getReviewBtn.disabled = true;
@@ -323,6 +347,7 @@ class SidebarController {
         instructions: this.instructionsInput.value.trim() || null
       });
 
+      if (version !== this.documentVersion) return;
       if (response.error) {
         if (response.error === 'auth_required') {
           this.showView('auth');
@@ -336,6 +361,7 @@ class SidebarController {
       this.showDocWriteNotice(response.docWrite);
       this.showEditsOverview(response.overview);
     } catch (error) {
+      if (version !== this.documentVersion) return;
       console.error('Error getting suggestions:', error);
       this.showError(error.message);
     } finally {
@@ -353,6 +379,7 @@ class SidebarController {
   // Review methods
 
   async getReview() {
+    const version = this.documentVersion;
     try {
       this.getReviewBtn.disabled = true;
       this.getSuggestionsBtn.disabled = true;
@@ -370,6 +397,7 @@ class SidebarController {
         instructions: this.instructionsInput.value.trim() || null
       });
 
+      if (version !== this.documentVersion) return;
       if (response.error) {
         if (response.error === 'auth_required') {
           this.showView('auth');
@@ -384,6 +412,7 @@ class SidebarController {
 
       this.displayReview(response.review, persona);
     } catch (error) {
+      if (version !== this.documentVersion) return;
       console.error('Error getting review:', error);
       this.showError(error.message);
     } finally {
@@ -1024,94 +1053,79 @@ Can you explain more about why this change would improve the document?`;
     this.chatInput.style.height = Math.min(this.chatInput.scrollHeight, 100) + 'px';
   }
 
+  setChatBusy(busy) {
+    this.sendBtn.disabled = busy;
+    this.clearChatBtn.disabled = busy;
+  }
+
+  renderHistory(history) {
+    this.chatMessages.innerHTML = history.length ? '' : this.chatWelcome;
+    for (const { role, content, selection } of history) {
+      if (role === 'user') this.showQuestion(content, selection);
+      else this.addMessageToUI(role, content);
+    }
+  }
+
+  showQuestion(message, selection) {
+    const preview = selection?.length > 50 ? selection.slice(0, 50) + '…' : selection;
+    this.addMessageToUI('user', message, preview ? `Re: "${preview}"` : 'Entire document');
+  }
+
   async loadChatHistory() {
+    const version = this.documentVersion;
+    this.setChatBusy(true);
     try {
       const response = await chrome.runtime.sendMessage({
         type: 'getChatHistory',
         docId: this.currentDocId,
         tabId: this.currentTabId
       });
-
-      if (response.history && response.history.length > 0) {
-        // Clear welcome message
-        this.chatMessages.innerHTML = '';
-
-        // Display history
-        response.history.forEach(msg => {
-          this.addMessageToUI(msg.role, msg.content);
-        });
-      }
+      if (version !== this.documentVersion) return;
+      if (response.error) throw new Error(response.error);
+      this.renderHistory(response.history);
+      this.chatStatus.textContent = '';
     } catch (error) {
-      console.error('Error loading chat history:', error);
+      if (version === this.documentVersion) this.chatStatus.textContent = `Could not load chat. ${error.message}`;
+    } finally {
+      if (version === this.documentVersion) this.setChatBusy(false);
     }
   }
 
   async sendMessage() {
     const message = this.chatInput.value.trim();
-    if (!message) return;
+    if (!message || this.sendBtn.disabled || !this.currentDocId) return;
 
-    // Save selection before clearing
-    const selectionForMessage = this.currentSelection;
-
-    // Build the full message with selection context if present. The whole
-    // document always goes along as context (the background marks the selected
-    // passage inline), so a question about one line is answered in context.
-    let fullMessage = message;
-    if (selectionForMessage) {
-      fullMessage = `Regarding this selected passage from the document (marked in place in the document context):\n"${selectionForMessage}"\n\n${message}`;
-    }
-
-    // Clear input and selection
+    const version = this.documentVersion;
+    const selection = this.currentSelection || null;
     this.chatInput.value = '';
     this.autoResizeInput();
     this.clearSelection();
-
-    // Remove welcome message if present
-    const welcome = this.chatMessages.querySelector('.chat-welcome');
-    if (welcome) welcome.remove();
-
-    // Add user message to UI with selection context if present
-    if (selectionForMessage) {
-      const truncatedSelection = selectionForMessage.length > 50
-        ? selectionForMessage.substring(0, 50) + '...'
-        : selectionForMessage;
-      this.addMessageToUI('user', message, `Re: "${truncatedSelection}" — in full document context`);
-    } else {
-      this.addMessageToUI('user', message, 'Context: Entire document');
-    }
-
-    // Add loading indicator
+    this.chatStatus.textContent = '';
+    this.chatMessages.querySelector('.chat-welcome')?.remove();
+    this.showQuestion(message, selection);
     const loadingEl = this.addLoadingIndicator();
+    this.setChatBusy(true);
 
     try {
-      this.sendBtn.disabled = true;
-
-      // Send message to background (with full context)
       const response = await chrome.runtime.sendMessage({
         type: 'sendChatMessage',
         docId: this.currentDocId,
         tabId: this.currentTabId,
-        message: fullMessage,
+        message,
         suggestions: this.suggestions,
-        selection: selectionForMessage || null,
+        selection,
         instructions: this.instructionsInput.value.trim() || null
       });
-
-      // Remove loading indicator
-      loadingEl.remove();
-
-      if (response.error) {
-        throw new Error(response.error);
-      }
-
-      // Add assistant response to UI
-      this.addMessageToUI('assistant', response.reply);
+      if (version !== this.documentVersion) return;
+      if (response.error) throw new Error(response.error);
+      this.renderHistory(response.history);
+      this.chatStatus.textContent = response.warning || '';
     } catch (error) {
-      loadingEl.remove();
-      console.error('Error sending message:', error);
-      this.addMessageToUI('assistant', `Sorry, I encountered an error: ${error.message}`);
+      if (version !== this.documentVersion) return;
+      this.chatStatus.textContent = `Message failed. ${error.message}`;
     } finally {
-      this.sendBtn.disabled = false;
+      loadingEl.remove();
+      if (version === this.documentVersion) this.setChatBusy(false);
     }
   }
 
@@ -1216,26 +1230,29 @@ Can you explain more about why this change would improve the document?`;
   }
 
   async clearChat() {
+    if (this.clearChatBtn.disabled || !this.currentDocId) return;
+    const version = this.documentVersion;
+    this.setChatBusy(true);
     try {
-      await chrome.runtime.sendMessage({
+      const response = await chrome.runtime.sendMessage({
         type: 'clearChatHistory',
         docId: this.currentDocId,
         tabId: this.currentTabId
       });
-
-      // Reset UI
-      this.chatMessages.innerHTML = `
-        <div class="chat-welcome">
-          <p>Ask questions about your document or discuss suggestions with Claude.</p>
-        </div>
-      `;
+      if (version !== this.documentVersion) return;
+      if (response.error) throw new Error(response.error);
+      this.renderHistory([]);
+      this.chatStatus.textContent = '';
     } catch (error) {
-      console.error('Error clearing chat:', error);
+      if (version === this.documentVersion) this.chatStatus.textContent = `Could not clear chat. ${error.message}`;
+    } finally {
+      if (version === this.documentVersion) this.setChatBusy(false);
     }
   }
 
   // Selection methods
   async getSelection() {
+    const version = this.documentVersion;
     try {
       let selectedText = '';
 
@@ -1262,6 +1279,7 @@ Can you explain more about why this change would improve the document?`;
         }
       }
 
+      if (version !== this.documentVersion) return;
       if (selectedText) {
         this.currentSelection = selectedText;
         this.showSelectionPreview(selectedText);
@@ -1337,7 +1355,9 @@ Can you explain more about why this change would improve the document?`;
   async loadInstructions() {
     if (!this.currentDocId) return;
     const key = `instructions_${this.currentDocId}`;
+    const version = this.documentVersion;
     const result = await chrome.storage.local.get(key);
+    if (version !== this.documentVersion || this.instructionsInput.value) return;
     const saved = result[key] || '';
     this.instructionsInput.value = saved;
     if (saved) {

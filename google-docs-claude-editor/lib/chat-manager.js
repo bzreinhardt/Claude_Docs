@@ -1,10 +1,15 @@
-// Chat Manager - handles conversation history and context
+// Google Docs can open the first tab with or without ?tab=t.0.
+export function conversationKey(docId, tabId) {
+  return `${docId}:${tabId || 't.0'}`;
+}
+
+const MAX_EXCHANGES = 20;
 
 export class ChatManager {
   constructor() {
-    // Store conversations per document ID
+    // Keep document snapshots and suggestions out of persistent storage.
     this.conversations = new Map();
-    this.maxHistoryLength = 20; // Limit history to prevent memory issues
+    this.pending = new Map();
   }
 
   /**
@@ -19,8 +24,7 @@ export class ChatManager {
         tabId: null,
         tabs: [],
         suggestions: [],
-        instructions: '',
-        messages: []
+        instructions: ''
       });
     }
     return this.conversations.get(docId);
@@ -31,7 +35,7 @@ export class ChatManager {
    */
   setDocumentContext(docId, { text, title, suggestions, tabId, tabs, instructions }) {
     const conversation = this.getConversation(docId);
-    if (text) {
+    if (text !== undefined) {
       conversation.documentText = text;
       conversation.documentFetchedAt = Date.now();
     }
@@ -61,44 +65,60 @@ export class ChatManager {
     return Date.now() - conversation.documentFetchedAt > maxAgeMs;
   }
 
-  /**
-   * Add a message to conversation history
-   */
-  addMessage(docId, role, content) {
-    const conversation = this.getConversation(docId);
-    conversation.messages.push({ role, content });
-
-    // Trim history if it gets too long
-    if (conversation.messages.length > this.maxHistoryLength) {
-      // Keep the first message (often contains important context) and recent messages
-      conversation.messages = [
-        conversation.messages[0],
-        ...conversation.messages.slice(-this.maxHistoryLength + 1)
-      ];
+  // A second sidebar can open or clear the conversation mid-request. Order
+  // operations per tab so a late answer cannot restore a cleared exchange.
+  async inOrder(key, operation) {
+    const previous = this.pending.get(key) || Promise.resolve();
+    const next = previous.then(operation, operation);
+    this.pending.set(key, next);
+    try {
+      return await next;
+    } finally {
+      if (this.pending.get(key) === next) this.pending.delete(key);
     }
   }
 
-  /**
-   * Get messages for API call
-   */
-  getMessages(docId) {
-    const conversation = this.getConversation(docId);
-    return [...conversation.messages];
+  async readHistory(key) {
+    const name = `chat:${key}`;
+    const stored = await chrome.storage.local.get(name);
+    return stored[name] || [];
   }
 
-  /**
-   * Get chat history for UI
-   */
-  getHistory(docId) {
-    const conversation = this.getConversation(docId);
-    return [...conversation.messages];
+  getHistory(key) {
+    return this.inOrder(key, () => this.readHistory(key));
   }
 
-  /**
-   * Clear conversation for a document
-   */
-  clearConversation(docId) {
-    this.conversations.delete(docId);
+  clearConversation(key) {
+    return this.inOrder(key, async () => {
+      await chrome.storage.local.remove(`chat:${key}`);
+      this.conversations.delete(key);
+    });
+  }
+
+  sendMessage(key, content, selection, getReply) {
+    return this.inOrder(key, async () => {
+      const history = await this.readHistory(key);
+      history.push({ role: 'user', content, selection });
+
+      // Preserve the exact selection for follow-ups, but show the original
+      // question in the sidebar and send only role/content to the model.
+      const messages = history.map(({ role, content, selection }) => ({
+        role,
+        content: selection ? `Selected passage:\n"${selection}"\n\n${content}` : content
+      }));
+      const reply = await getReply(messages);
+      if (!reply?.trim()) throw new Error('The model returned an empty reply.');
+
+      // Commit the pair together. Failed attempts never become model context.
+      history.push({ role: 'assistant', content: reply });
+      const recent = history.slice(-2 * MAX_EXCHANGES);
+      try {
+        await chrome.storage.local.set({ [`chat:${key}`]: recent });
+        return { reply, history: recent };
+      } catch (error) {
+        return { reply, history: recent, warning: `Could not save this exchange. ${error.message}` };
+      }
+    });
   }
 
   /**

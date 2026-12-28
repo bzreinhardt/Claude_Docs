@@ -147,7 +147,8 @@
         <div class="panel chat-panel">
           <div class="panel-header">
             <h2>Chat</h2>
-            <button id="clear-chat-btn" class="icon-btn" title="Clear chat">
+            <span class="chat-storage" title="The last 20 exchanges, including selected passages, stay in this Chrome profile.">Saved locally per tab</span>
+            <button id="clear-chat-btn" class="icon-btn" title="Clear saved chat for this Docs tab" aria-label="Clear saved chat for this Docs tab">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="3 6 5 6 21 6"></polyline>
                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
@@ -157,11 +158,12 @@
 
           <div id="chat-messages" class="chat-messages">
             <div class="chat-welcome">
-              <p>Ask questions about your document or discuss suggestions with Claude.</p>
-              <p class="chat-welcome-hint">Copy text to ask about a selection, or just type to ask about the whole document.</p>
+              <p>Ask about this document or copy a passage to discuss it.</p>
+              <p class="chat-welcome-hint">Chat remembers the last 20 exchanges in this Docs tab. Use the trash button to start over.</p>
             </div>
           </div>
 
+          <p id="chat-status" role="status"></p>
           <div class="chat-input-area">
             <div class="chat-input-row">
               <button id="get-selection-btn" class="selection-btn" title="Ask about selected text">
