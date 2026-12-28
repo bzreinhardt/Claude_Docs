@@ -14,13 +14,13 @@
 
     <main>
       <section class="settings-section">
-        <h2>Anthropic API Key</h2>
+        <h2>OpenRouter API Key</h2>
         <p class="description">
-          Enter your Anthropic API key to enable Claude to review your documents.
-          You can get an API key from <a href="https://console.anthropic.com/" target="_blank">console.anthropic.com</a>
+          Enter your OpenRouter API key to enable Claude to review your documents.
+          You can get an API key from <a href="https://openrouter.ai/settings/keys" target="_blank">openrouter.ai/settings/keys</a>
         </p>
         <div class="input-group">
-          <input type="password" id="api-key-input" placeholder="sk-ant-api03-...">
+          <input type="password" id="api-key-input" placeholder="sk-or-v1-...">
           <button id="toggle-visibility" class="icon-btn" title="Toggle visibility">
             <span class="eye-icon">👁</span>
           </button>
@@ -28,30 +28,16 @@
       </section>
 
       <section class="settings-section">
-        <h2>Claude Model</h2>
-        <p class="description">Choose which Claude model powers suggestions, reviews, and chat. You can also switch models from the sidebar.</p>
-        <div class="radio-group">
-          <label class="radio-option">
-            <input type="radio" name="claude-model" value="claude-opus-4-8" checked>
-            <span class="radio-label">
-              <strong>Opus 4.8</strong>
-              <small>Most capable — best feedback quality</small>
-            </span>
-          </label>
-          <label class="radio-option">
-            <input type="radio" name="claude-model" value="claude-sonnet-5">
-            <span class="radio-label">
-              <strong>Sonnet 5</strong>
-              <small>Fast and smart — great balance of quality and cost</small>
-            </span>
-          </label>
-          <label class="radio-option">
-            <input type="radio" name="claude-model" value="claude-haiku-4-5">
-            <span class="radio-label">
-              <strong>Haiku 4.5</strong>
-              <small>Fastest and cheapest — good for quick passes</small>
-            </span>
-          </label>
+        <h2>Model</h2>
+        <p class="description">
+          Choose which model powers suggestions, reviews, and chat. You can also switch models from the sidebar.
+          Any model on <a href="https://openrouter.ai/models" target="_blank">openrouter.ai/models</a> works — pick "Custom" and paste its ID.
+        </p>
+        <div class="input-group">
+          <select id="model-select"></select>
+        </div>
+        <div class="input-group hidden" id="custom-model-group">
+          <input type="text" id="custom-model-input" placeholder="vendor/model-name, e.g. mistralai/mistral-large-4-0">
         </div>
       </section>
 
@@ -167,6 +153,6 @@
     </footer>
   </div>
 
-  <script src="options.js"></script>
+  <script src="options.js" type="module"></script>
 </body>
 </html>

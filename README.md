@@ -6,10 +6,10 @@ A Chrome extension that lets Claude review Google Docs and suggest edits like a 
 
 - **Document Analysis**: Analyzes Google Docs content for grammar, clarity, conciseness, and tone
 - **Human-Like Reviews**: Get a whole-document review from a chosen reviewer persona (balanced editor, tough editor, supportive peer, target reader, or subject-matter expert) — an overall assessment in the sidebar plus margin comments anchored to passages in the doc
-- **Model Selection**: Choose which Claude model to use (Opus 4.8, Sonnet 5, or Haiku 4.5) from Settings or the sidebar
+- **Model Selection**: Choose a model from Settings or the sidebar. All requests go through OpenRouter: Claude (Fable 5.2, Opus/Sonnet/Haiku 5.5), GPT-6.2, Gemini 4 (Neon, Carbon, Argon, Hydrogen), Grok, DeepSeek and Kimi are listed, and any other OpenRouter model ID can be entered as a custom model
 - **Native Suggested Edits**: Claude's edits appear as real Google Docs suggestions (strikethrough + suggested text), exactly like a human collaborator in Suggesting mode — accept or reject them in the doc or from the sidebar. Requires the [Docs API Developer Preview](https://developers.google.com/workspace/preview); falls back to inline highlighting plus explanatory comments otherwise (the sidebar tells you which mode was used).
 - **Comments**: Explains each suggested edit as a reply inside the suggestion's own thread (same margin card as the change, via the preview `AddCommentReplyRequest` with `suggestionId`); falls back to a comment anchored to the passage, then to Drive API quoted comments
-- **Clear AI Attribution**: Suggestions and comments are authored by your Google account (that's how OAuth works), so every comment is prefixed with "🤖 Claude (AI)" to make its origin unmistakable to collaborators
+- **Clear AI Attribution**: Suggestions and comments are authored by your Google account (that's how OAuth works), so every comment is prefixed with the AI that wrote it (e.g. "🤖 Claude (AI)") to make its origin unmistakable to collaborators
 - **High-Level Feedback**: Alongside concrete edits, the edit pass posts an overall assessment as a comment at the top of the doc, plus passage-anchored feedback comments (structure, argument, flow) that don't propose a specific text change
 - **Chat Interface**: Discuss suggestions or ask questions about your document
 - **Selection Support**: Select text and ask Claude about specific passages, always with the whole document as context
@@ -35,7 +35,7 @@ google-docs-claude-editor/
 │   ├── options.html/js/css    # Settings page for API key
 ├── lib/
 │   ├── google-api.js          # Google Docs/Drive API wrapper
-│   ├── claude-api.js          # Anthropic Claude API wrapper
+│   ├── claude-api.js          # Claude API wrapper (via OpenRouter)
 │   ├── document-parser.js     # Parses Google Docs JSON to text
 │   └── chat-manager.js        # Manages conversation history
 └── icons/
@@ -51,7 +51,7 @@ google-docs-claude-editor/
    - Google Drive API enabled
    - OAuth 2.0 credentials (Chrome Extension type)
 
-2. **Anthropic API Key** from https://console.anthropic.com/
+2. **OpenRouter API Key** from https://openrouter.ai/settings/keys
 
 ### Step 1: Google Cloud Setup
 
@@ -92,7 +92,7 @@ google-docs-claude-editor/
 ### Step 4: Configure API Key
 
 1. Click the extension icon or open the sidebar on any Google Doc
-2. You'll be prompted to enter your Anthropic API key
+2. You'll be prompted to enter your OpenRouter API key
 3. Go to **Settings** (gear icon) and enter your API key
 4. The key is stored securely in Chrome's sync storage
 
@@ -148,7 +148,9 @@ while a reply is being generated, check again to review the latest response.
 
 ### Choosing a Model
 
-Use the **Model** dropdown in the sidebar (or the Claude Model section in Settings) to switch between Opus 4.8 (most capable), Sonnet 5 (balanced), and Haiku 4.5 (fastest/cheapest). The choice applies to edits, reviews, and chat.
+Use the **Model** dropdown in the sidebar (or the Model section in Settings) to switch models. The choice applies to edits, reviews, and chat. To use a model that isn't listed, pick **Custom OpenRouter model…** in Settings and paste its ID from [openrouter.ai/models](https://openrouter.ai/models).
+
+Comments are signed with the model family that wrote them (e.g. "🤖 Claude (AI)", "🤖 GPT (AI)"), so collaborators can tell which AI left each one.
 
 ### Working with Suggestions
 
@@ -200,7 +202,7 @@ The extension detects which tab you're viewing in a Google Doc (via the `?tab=t.
 - Google Docs uses canvas rendering - clipboard is the only reliable method
 
 ### API errors
-- Verify your Anthropic API key is correct in Settings
+- Verify your OpenRouter API key (and that the account has credits) is correct in Settings
 - Check you have sufficient API credits
 - Look at the service worker console for detailed errors
 
@@ -236,7 +238,7 @@ The extension detects which tab you're viewing in a Google Doc (via the `?tab=t.
 
 - **Canvas Rendering**: Google Docs renders text on canvas, making DOM-based selection impossible. Use clipboard instead.
 - **Real-time Sync**: Changes made to the document while suggestions are pending may cause position mismatches.
-- **Rate Limits**: Both Google and Anthropic APIs have rate limits. Large documents may hit these.
+- **Rate Limits**: Both Google and OpenRouter APIs have rate limits. Large documents may hit these.
 
 ## License
 

@@ -1,15 +1,54 @@
-// Anthropic Claude API wrapper
+// Claude API wrapper, routed through OpenRouter
 
-const ANTHROPIC_API_BASE = 'https://api.anthropic.com/v1';
+const OPENROUTER_API_BASE = 'https://openrouter.ai/api/v1';
 
-export const DEFAULT_MODEL = 'claude-opus-4-8';
+export const DEFAULT_MODEL = 'anthropic/claude-opus-5.5';
 
-// Models offered in the settings/sidebar pickers
+const REASONING_HEADROOM = 16000;
+
+// Models offered in the settings/sidebar pickers (OpenRouter model IDs).
+// `attribution` is the name shown on comments the extension posts.
 export const AVAILABLE_MODELS = [
-  { id: 'claude-opus-4-8', label: 'Opus 4.8', description: 'Most capable — best feedback quality' },
-  { id: 'claude-sonnet-5', label: 'Sonnet 5', description: 'Fast and smart — great balance' },
-  { id: 'claude-haiku-4-5', label: 'Haiku 4.5', description: 'Fastest and cheapest' }
+  { id: 'anthropic/claude-fable-5.2', label: 'Claude Fable 5.2', group: 'Anthropic', attribution: 'Claude', description: 'Most capable Claude — slowest and priciest' },
+  { id: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5', group: 'Anthropic', attribution: 'Claude', description: 'Best feedback quality for the price' },
+  { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', group: 'Anthropic', attribution: 'Claude', description: 'Fast and smart — great balance' },
+  { id: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5', group: 'Anthropic', attribution: 'Claude', description: 'Fastest and cheapest Claude' },
+  { id: 'openai/gpt-6.2-astra', label: 'GPT-6.2 Astra', group: 'OpenAI', attribution: 'GPT', description: "OpenAI's flagship model" },
+  { id: 'openai/gpt-6.2-sol', label: 'GPT-6.2 Sol', group: 'OpenAI', attribution: 'GPT', description: "OpenAI's versatile mid-tier model" },
+  { id: 'openai/gpt-6-luna', label: 'GPT-6 Luna', group: 'OpenAI', attribution: 'GPT', description: "OpenAI's fast, cheap model" },
+  { id: 'google/gemini-4-neon', label: 'Gemini 4 Neon', group: 'Google', attribution: 'Gemini', description: "Google's newest — fast, mid-priced Gemini 4" },
+  { id: 'google/gemini-4-carbon', label: 'Gemini 4 Carbon', group: 'Google', attribution: 'Gemini', description: 'Frontier Gemini 4 for complex reasoning' },
+  { id: 'google/gemini-4-argon', label: 'Gemini 4 Argon', group: 'Google', attribution: 'Gemini', description: "Google's flagship reasoning model" },
+  { id: 'google/gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', group: 'Google', attribution: 'Gemini', description: 'Fast and inexpensive Gemini 4' },
+  { id: 'x-ai/grok-4.7', label: 'Grok 4.7', group: 'xAI', attribution: 'Grok', description: "xAI's flagship model" },
+  { id: 'deepseek/deepseek-v4-pro', label: 'DeepSeek V4 Pro', group: 'Open-weight', attribution: 'DeepSeek', description: 'Large open-weight model, very cheap' },
+  { id: 'deepseek/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', group: 'Open-weight', attribution: 'DeepSeek', description: 'Fast open-weight model, cheapest option' },
+  { id: 'moonshotai/kimi-k3.1-pro', label: 'Kimi K3.1 Pro', group: 'Open-weight', attribution: 'Kimi', description: "Moonshot's open-weight reasoning model" }
 ];
+
+/**
+ * Map a stored model ID to one we can use. Any OpenRouter ID ("vendor/model")
+ * is accepted so custom models work; anything else (e.g. IDs saved before the
+ * switch to OpenRouter) falls back to the default.
+ */
+export function resolveModel(model) {
+  return typeof model === 'string' && /^[\w.-]+\/[\w.:-]+$/.test(model.trim()) ? model.trim() : DEFAULT_MODEL;
+}
+
+/**
+ * Human-readable name for a model, used in the pickers
+ */
+export function getModelLabel(model) {
+  return AVAILABLE_MODELS.find(m => m.id === model)?.label || model;
+}
+
+/**
+ * Name to sign posted comments with, so collaborators can see which AI wrote them
+ */
+export function getAttributionName(model) {
+  const id = resolveModel(model);
+  return AVAILABLE_MODELS.find(m => m.id === id)?.attribution || id.split('/')[1];
+}
 
 // Reviewer personas for human-like document reviews
 export const REVIEWER_PERSONAS = {
@@ -38,7 +77,7 @@ export const REVIEWER_PERSONAS = {
 export class ClaudeAPI {
   constructor(apiKey, model = DEFAULT_MODEL) {
     this.apiKey = apiKey;
-    this.model = model || DEFAULT_MODEL;
+    this.model = resolveModel(model);
   }
 
   /**
@@ -52,7 +91,7 @@ export class ClaudeAPI {
    * Update the model used for all requests
    */
   setModel(model) {
-    this.model = model || DEFAULT_MODEL;
+    this.model = resolveModel(model);
   }
 
   /**
@@ -236,7 +275,7 @@ Return only the reply text.`;
   parseReviewResponse(response) {
     const content = response.content?.[0]?.text;
     if (!content) {
-      throw new Error('Empty response from Claude');
+      throw new Error('Empty response from the model');
     }
 
     const jsonStr = this.extractJSON(content);
@@ -249,7 +288,7 @@ Return only the reply text.`;
         parsed = JSON.parse(this.repairJSON(jsonStr));
       } catch (e2) {
         console.error('Failed to parse review response:', jsonStr.substring(0, 1000));
-        throw new Error('Failed to parse review from Claude. Please try again.');
+        throw new Error('Failed to parse review from the model. Please try again.');
       }
     }
 
@@ -377,28 +416,50 @@ Analyze the document and return your suggestions as JSON.`;
   }
 
   /**
-   * Create a message via Claude API
+   * Create a message via OpenRouter.
+   *
+   * Takes Anthropic Messages-style params ({model, max_tokens, system, messages})
+   * and returns an Anthropic-style response ({content: [{type, text}]}), so
+   * callers don't need to know about OpenRouter's chat-completions format.
    */
   async createMessage(params) {
     if (!this.apiKey) {
       throw new Error('API key not configured');
     }
 
-    const response = await fetch(`${ANTHROPIC_API_BASE}/messages`, {
+    const { model, max_tokens, system, messages } = params;
+    const modelId = model || this.model;
+    const body = {
+      model: modelId,
+      // Most non-Anthropic models on OpenRouter reason before answering, and
+      // reasoning tokens count against max_tokens — leave room so the answer
+      // itself isn't cut off. Only tokens actually generated are billed.
+      max_tokens: modelId.startsWith('anthropic/') ? max_tokens : max_tokens + REASONING_HEADROOM,
+      messages: [
+        ...(system ? [{ role: 'system', content: system }] : []),
+        ...messages
+      ]
+    };
+
+    const response = await fetch(`${OPENROUTER_API_BASE}/chat/completions`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': this.apiKey,
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true'
+        'Authorization': `Bearer ${this.apiKey}`,
+        // Optional attribution headers shown on openrouter.ai
+        'HTTP-Referer': 'https://github.com/bzreinhardt/Claude_Docs',
+        'X-Title': 'Claude Google Docs Editor'
       },
-      body: JSON.stringify(params)
+      body: JSON.stringify(body)
     });
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
       if (response.status === 401) {
-        throw new Error('Invalid API key');
+        throw new Error('Invalid OpenRouter API key');
+      }
+      if (response.status === 402) {
+        throw new Error('OpenRouter account is out of credits');
       }
       if (response.status === 429) {
         throw new Error('Rate limited - please try again in a moment');
@@ -406,7 +467,22 @@ Analyze the document and return your suggestions as JSON.`;
       throw new Error(error.error?.message || `API error: ${response.status}`);
     }
 
-    return response.json();
+    const data = await response.json();
+    // OpenRouter can return 200 with an error body when the upstream provider fails
+    if (data.error) {
+      throw new Error(data.error.message || 'OpenRouter request failed');
+    }
+
+    const choice = data.choices?.[0];
+    if (!choice?.message?.content && choice?.finish_reason === 'length') {
+      throw new Error(`${modelId} ran out of tokens before answering — try a different model`);
+    }
+    return {
+      content: [{ type: 'text', text: choice?.message?.content || '' }],
+      stop_reason: choice?.finish_reason,
+      model: data.model,
+      usage: data.usage
+    };
   }
 
   /**
@@ -422,7 +498,7 @@ Analyze the document and return your suggestions as JSON.`;
 
     const content = response.content?.[0]?.text;
     if (!content) {
-      throw new Error('Empty response from Claude');
+      throw new Error('Empty response from the model');
     }
 
     return content;
@@ -557,7 +633,7 @@ Analyze the document and return your suggestions as JSON.`;
   parseResponse(response) {
     const content = response.content?.[0]?.text;
     if (!content) {
-      throw new Error('Empty response from Claude');
+      throw new Error('Empty response from the model');
     }
 
     console.log('Raw Claude response:', content.substring(0, 500));
@@ -607,7 +683,7 @@ Analyze the document and return your suggestions as JSON.`;
     }
 
     console.error('All parsing attempts failed. Raw response:', jsonStr.substring(0, 1000));
-    throw new Error('Failed to parse suggestions from Claude. The response may have contained complex text that broke JSON formatting. Please try again.');
+    throw new Error('Failed to parse suggestions from the model. The response may have contained complex text that broke JSON formatting. Please try again.');
   }
 }
 

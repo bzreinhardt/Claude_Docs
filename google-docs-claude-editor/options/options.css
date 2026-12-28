@@ -59,6 +59,29 @@ header h1 {
   gap: 8px;
 }
 
+.input-group + .input-group {
+  margin-top: 8px;
+}
+
+.input-group.hidden {
+  display: none;
+}
+
+.input-group select {
+  flex: 1;
+  padding: 12px 16px;
+  font-size: 14px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.input-group select:focus {
+  outline: none;
+  border-color: #6b4ce6;
+  box-shadow: 0 0 0 3px rgba(107, 76, 230, 0.1);
+}
+
 .input-group input {
   flex: 1;
   padding: 12px 16px;

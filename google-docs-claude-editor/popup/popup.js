@@ -84,8 +84,8 @@ class PopupController {
       this.docStatus.textContent = 'Document detected';
 
       // Check if API key is configured
-      const { anthropicApiKey } = await chrome.storage.sync.get('anthropicApiKey');
-      if (!anthropicApiKey) {
+      const { openrouterApiKey } = await chrome.storage.sync.get('openrouterApiKey');
+      if (!openrouterApiKey) {
         this.showView('apiKey');
         return;
       }

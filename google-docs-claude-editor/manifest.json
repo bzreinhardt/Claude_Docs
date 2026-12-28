@@ -18,7 +18,7 @@
     "https://docs.google.com/*",
     "https://docs.googleapis.com/*",
     "https://www.googleapis.com/*",
-    "https://api.anthropic.com/*"
+    "https://openrouter.ai/*"
   ],
 
   "oauth2": {

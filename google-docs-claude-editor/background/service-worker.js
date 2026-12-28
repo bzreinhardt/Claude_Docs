@@ -2,7 +2,7 @@
 // Orchestrates API calls and manages extension state
 
 import { GoogleDocsAPI } from '../lib/google-api.js';
-import { ClaudeAPI, DEFAULT_MODEL } from '../lib/claude-api.js';
+import { ClaudeAPI, getAttributionName } from '../lib/claude-api.js';
 import { DocumentParser } from '../lib/document-parser.js';
 import { ChatManager, conversationKey } from '../lib/chat-manager.js';
 import { StyleManager } from '../lib/style-manager.js';
@@ -23,8 +23,14 @@ const HIGHLIGHT_COLOR = { red: 1, green: 0.95, blue: 0.6 };
 
 // Suggestions and comments are authored by the signed-in user's Google
 // account, so the doc shows their name — this prefix makes it unmistakable
-// in the comment text itself that the content came from Claude.
-const AI_ATTRIBUTION = '🤖 Claude (AI)';
+// in the comment text itself that the content came from an AI, and which one.
+function aiAttribution() {
+  return `🤖 ${getAttributionName(claudeApi?.model)} (AI)`;
+}
+
+// Matches the banner whichever model wrote it, including the original
+// "🤖 Claude (AI)" from before other models were supported
+const AI_ATTRIBUTION_PATTERN = /^🤖 [^\n]*?\(AI\)/;
 
 /**
  * Capability cache for Docs API features that are gated behind the Google
@@ -121,13 +127,13 @@ async function applySuggestedEdit(docId, suggestion, tabId) {
  * Initialize Claude API with stored key
  */
 async function initClaudeApi() {
-  const { anthropicApiKey, claudeModel } = await chrome.storage.sync.get(['anthropicApiKey', 'claudeModel']);
-  if (anthropicApiKey) {
+  const { openrouterApiKey, claudeModel } = await chrome.storage.sync.get(['openrouterApiKey', 'claudeModel']);
+  if (openrouterApiKey) {
     if (claudeApi) {
-      claudeApi.setApiKey(anthropicApiKey);
-      claudeApi.setModel(claudeModel || DEFAULT_MODEL);
+      claudeApi.setApiKey(openrouterApiKey);
+      claudeApi.setModel(claudeModel);
     } else {
-      claudeApi = new ClaudeAPI(anthropicApiKey, claudeModel || DEFAULT_MODEL);
+      claudeApi = new ClaudeAPI(openrouterApiKey, claudeModel);
     }
   }
   return claudeApi;
@@ -284,7 +290,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
       if (suggestion.type === 'comment_only') {
         await postAnchoredExplanation(
           suggestion,
-          `${AI_ATTRIBUTION} — feedback [${suggestion.category}]:\n${suggestion.explanation}`
+          `${aiAttribution()} — feedback [${suggestion.category}]:\n${suggestion.explanation}`
         );
         suggestion.applied = 'comment';
         continue;
@@ -298,7 +304,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
         if (suggestionReplies === false) {
           await postAnchoredExplanation(
             suggestion,
-            `${AI_ATTRIBUTION} — why I suggested this edit [${suggestion.category}]:\n${suggestion.explanation}`
+            `${aiAttribution()} — why I suggested this edit [${suggestion.category}]:\n${suggestion.explanation}`
           );
           explained = true;
         }
@@ -318,7 +324,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
               await googleApi.addSuggestionReply(
                 docId,
                 suggestion.suggestionIds[0],
-                `${AI_ATTRIBUTION} [${suggestion.category}]: ${suggestion.explanation}`
+                `${aiAttribution()} [${suggestion.category}]: ${suggestion.explanation}`
               );
               docWrite.commentsPosted++;
               if (suggestionReplies === undefined) {
@@ -331,7 +337,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
               await setCapability('suggestionReplies', false);
               await postAnchoredExplanation(
                 suggestion,
-                `${AI_ATTRIBUTION} — why I suggested this edit [${suggestion.category}]:\n${suggestion.explanation}`
+                `${aiAttribution()} — why I suggested this edit [${suggestion.category}]:\n${suggestion.explanation}`
               );
             }
           }
@@ -348,7 +354,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
       if (!explained) {
         await postAnchoredExplanation(
           suggestion,
-          `${AI_ATTRIBUTION} — suggested edit [${suggestion.category}]:\n${suggestion.explanation}\n\nSuggested: ${suggestion.suggested_text || '(delete)'}`
+          `${aiAttribution()} — suggested edit [${suggestion.category}]:\n${suggestion.explanation}\n\nSuggested: ${suggestion.suggested_text || '(delete)'}`
         );
       }
 
@@ -383,7 +389,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
         const overviewPosition = parser.getDocumentRange(0, Math.min(parsed.text.length, 80));
         await postComment(
           docId,
-          `${AI_ATTRIBUTION} — overall feedback on this document:\n\n${overview}`,
+          `${aiAttribution()} — overall feedback on this document:\n\n${overview}`,
           overviewPosition,
           actualTabId,
           null
@@ -489,7 +495,7 @@ async function getReview(docId, tabId = null, { persona = 'balanced', instructio
       try {
         const result = await postComment(
           docId,
-          `${AI_ATTRIBUTION} — ${kindLabels[comment.kind] || comment.kind}:\n${comment.comment}`,
+          `${aiAttribution()} — ${kindLabels[comment.kind] || comment.kind}:\n${comment.comment}`,
           position,
           parsed.tabId,
           comment.quote || null
@@ -728,7 +734,7 @@ async function ensureDocumentContext(contextKey, docId, tabId = null) {
  * prefix the extension writes on every comment it posts.
  */
 function isClaudePost(content) {
-  return typeof content === 'string' && content.trimStart().startsWith(AI_ATTRIBUTION);
+  return typeof content === 'string' && AI_ATTRIBUTION_PATTERN.test(content.trimStart());
 }
 
 /**
@@ -736,9 +742,10 @@ function isClaudePost(content) {
  */
 function stripAttribution(content) {
   let text = String(content || '').trim();
-  if (!text.startsWith(AI_ATTRIBUTION)) return text;
+  const banner = text.match(AI_ATTRIBUTION_PATTERN);
+  if (!banner) return text;
 
-  text = text.substring(AI_ATTRIBUTION.length);
+  text = text.substring(banner[0].length);
 
   // The banner is followed by an optional "— label" and a colon, then the body
   const newlineIdx = text.indexOf('\n');
@@ -863,7 +870,7 @@ async function replyToCommentThread(docId, threadId, tabId = null, { persona = '
     }
     await readReplyTarget(docId, threadId, target);
 
-    await googleApi.replyToComment(docId, threadId, `${AI_ATTRIBUTION}:\n${replyText}`);
+    await googleApi.replyToComment(docId, threadId, `${aiAttribution()}:\n${replyText}`);
 
     return { threadId, reply: replyText, quote: thread.quote };
   } finally {
@@ -1045,7 +1052,7 @@ chrome.runtime.onInstalled.addListener(() => {
 
 // Listen for storage changes to update API key
 chrome.storage.onChanged.addListener((changes, namespace) => {
-  if (namespace === 'sync' && (changes.anthropicApiKey || changes.claudeModel)) {
+  if (namespace === 'sync' && (changes.openrouterApiKey || changes.claudeModel)) {
     initClaudeApi();
   }
 });

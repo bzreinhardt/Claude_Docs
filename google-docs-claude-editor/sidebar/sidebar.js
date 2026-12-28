@@ -1,7 +1,7 @@
 // Sidebar UI Controller
 import { conversationKey } from '../lib/chat-manager.js';
 
-import { AVAILABLE_MODELS, DEFAULT_MODEL, REVIEWER_PERSONAS } from '../lib/claude-api.js';
+import { AVAILABLE_MODELS, REVIEWER_PERSONAS, resolveModel } from '../lib/claude-api.js';
 
 class SidebarController {
   constructor() {
@@ -106,13 +106,20 @@ class SidebarController {
   }
 
   populateSelectors() {
-    // Model options
+    // Model options, grouped by provider
+    const groups = new Map();
     AVAILABLE_MODELS.forEach(model => {
+      if (!groups.has(model.group)) {
+        const optgroup = document.createElement('optgroup');
+        optgroup.label = model.group;
+        groups.set(model.group, optgroup);
+        this.modelSelect.appendChild(optgroup);
+      }
       const option = document.createElement('option');
       option.value = model.id;
       option.textContent = model.label;
       option.title = model.description;
-      this.modelSelect.appendChild(option);
+      groups.get(model.group).appendChild(option);
     });
 
     // Persona options
@@ -126,7 +133,26 @@ class SidebarController {
 
   async loadModelSelection() {
     const { claudeModel } = await chrome.storage.sync.get('claudeModel');
-    this.modelSelect.value = AVAILABLE_MODELS.some(m => m.id === claudeModel) ? claudeModel : DEFAULT_MODEL;
+    this.setModelSelection(claudeModel);
+  }
+
+  /**
+   * Select a model, adding an entry for it first if it's a custom OpenRouter
+   * ID set on the options page
+   */
+  setModelSelection(model) {
+    const id = resolveModel(model);
+    if (!AVAILABLE_MODELS.some(m => m.id === id)) {
+      let custom = this.modelSelect.querySelector('option[data-custom]');
+      if (!custom) {
+        custom = document.createElement('option');
+        custom.dataset.custom = 'true';
+        this.modelSelect.appendChild(custom);
+      }
+      custom.value = id;
+      custom.textContent = `Custom: ${id}`;
+    }
+    this.modelSelect.value = id;
   }
 
   bindEvents() {
@@ -174,7 +200,7 @@ class SidebarController {
         if (change) this.renderHistory(change.newValue || []);
       }
       if (namespace === 'sync' && changes.claudeModel) {
-        this.modelSelect.value = changes.claudeModel.newValue || DEFAULT_MODEL;
+        this.setModelSelection(changes.claudeModel.newValue);
       }
     });
 
@@ -307,8 +333,8 @@ class SidebarController {
       this.docStatus.textContent = this.currentTabId ? `Tab: ${this.currentTabId}` : 'Document detected';
 
       // Check if API key is configured
-      const { anthropicApiKey } = await chrome.storage.sync.get('anthropicApiKey');
-      if (!anthropicApiKey) {
+      const { openrouterApiKey } = await chrome.storage.sync.get('openrouterApiKey');
+      if (!openrouterApiKey) {
         this.showView('apiKey');
         return;
       }
