@@ -214,7 +214,7 @@ class SidebarController {
 
       const delta = e.clientY - startY;
       const newHeight = Math.max(60, Math.min(startHeight + delta, window.innerHeight * 0.7));
-      this.suggestionsPanel.style.flex = `0 0 ${newHeight}px`;
+      this.suggestionsPanel.style.flex = `0 1 ${newHeight}px`;
     };
 
     const onMouseUp = () => {
