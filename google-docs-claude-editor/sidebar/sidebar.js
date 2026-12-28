@@ -98,6 +98,7 @@ class SidebarController {
     this.checkRepliesBtn = document.getElementById('check-replies-btn');
     this.commentRepliesCount = document.getElementById('comment-replies-count');
     this.commentRepliesStatus = document.getElementById('comment-replies-status');
+    this.commentRepliesHint = this.commentRepliesStatus.textContent;
     this.commentThreads = document.getElementById('comment-threads');
     this.replyAllBtn = document.getElementById('reply-all-btn');
 
@@ -183,7 +184,7 @@ class SidebarController {
 
     // Comment replies
     this.checkRepliesBtn.addEventListener('click', () => this.checkCommentReplies());
-    this.replyAllBtn.addEventListener('click', () => this.replyToAllThreads());
+    this.replyAllBtn.addEventListener('click', () => this.postReplies(this.pendingAIThreads()));
 
     // Listen for messages from background and content script
     chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -276,6 +277,8 @@ class SidebarController {
         this.suggestionsList.replaceChildren();
         this.noSuggestions.classList.add('hidden');
         this.clearReview();
+        this.resetCommentReplies();
+        this.suggestionsPanel.querySelector('.panel-content').scrollTop = 0;
         this.instructionsInput.value = '';
         this.loadChatHistory();
         this.loadInstructions().catch(error => console.error('Could not load instructions:', error));
@@ -492,60 +495,68 @@ class SidebarController {
     return card;
   }
 
-  /**
-   * Look for comment threads in the doc where someone replied to Claude and
-   * is waiting on an answer.
-   */
-  async checkCommentReplies() {
-    if (!this.currentDocId) return;
-
-    this.checkRepliesBtn.disabled = true;
-    this.checkRepliesBtn.textContent = 'Checking...';
-    this.commentThreads.innerHTML = '';
+  resetCommentReplies() {
+    this.pendingThreads = [];
+    this.commentThreads.replaceChildren();
+    this.setRepliesStatus(this.commentRepliesHint);
+    this.commentRepliesCount.classList.add('hidden');
     this.replyAllBtn.classList.add('hidden');
+    this.checkRepliesBtn.disabled = false;
+    this.checkRepliesBtn.textContent = 'Check';
+  }
+
+  async checkCommentReplies() {
+    if (!this.currentDocId || this.checkRepliesBtn.disabled) return;
+    const version = this.documentVersion;
+    this.resetCommentReplies();
+    this.checkRepliesBtn.disabled = true;
+    this.checkRepliesBtn.textContent = 'Checking…';
 
     try {
       const response = await chrome.runtime.sendMessage({
         type: 'getCommentThreads',
         docId: this.currentDocId
       });
-
+      if (version !== this.documentVersion) return;
       if (response.error) throw new Error(response.error);
 
-      const waiting = (response.threads || []).filter(t => t.needsReply);
-      this.renderCommentThreads(waiting);
+      for (const thread of response.threads) {
+        const card = this.createThreadCard(thread);
+        this.pendingThreads.push({ thread, card });
+        this.commentThreads.appendChild(card);
+      }
+      this.updateReplyControls();
+      this.setRepliesStatus(this.pendingThreads.length
+        ? 'Replies post directly to the doc. Choose your own threads one at a time.'
+        : 'No new replies to your comments or AI comments.');
+      if (this.pendingThreads.length) {
+        this.checkRepliesBtn.closest('.comment-replies-section').scrollIntoView({ block: 'start' });
+      }
     } catch (error) {
-      console.error('Error checking comment replies:', error);
+      if (version !== this.documentVersion) return;
       this.setRepliesStatus(`Couldn't check comments: ${error.message}`, 'error');
-      this.commentRepliesCount.classList.add('hidden');
     } finally {
-      this.checkRepliesBtn.disabled = false;
-      this.checkRepliesBtn.textContent = 'Check';
+      if (version === this.documentVersion) {
+        this.checkRepliesBtn.disabled = false;
+        this.checkRepliesBtn.textContent = 'Check';
+      }
     }
   }
 
-  renderCommentThreads(threads) {
-    this.commentThreads.innerHTML = '';
+  pendingAIThreads() {
+    return this.pendingThreads.filter(({ thread }) => !thread.personal);
+  }
 
-    if (!threads.length) {
-      this.setRepliesStatus('No comment threads are waiting on a reply.', 'ok');
-      this.commentRepliesCount.classList.add('hidden');
-      this.replyAllBtn.classList.add('hidden');
-      return;
-    }
-
-    this.setRepliesStatus(
-      `${threads.length} thread${threads.length === 1 ? '' : 's'} waiting on a reply from Claude.`,
-      'pending'
-    );
-    this.commentRepliesCount.textContent = threads.length;
-    this.commentRepliesCount.classList.remove('hidden');
-
-    threads.forEach(thread => {
-      this.commentThreads.appendChild(this.createThreadCard(thread));
-    });
-
-    this.replyAllBtn.classList.toggle('hidden', threads.length < 2);
+  updateReplyControls() {
+    const count = this.pendingThreads.length;
+    this.commentRepliesCount.textContent = count;
+    this.commentRepliesCount.classList.toggle('hidden', count === 0);
+    const aiCount = this.pendingAIThreads().length;
+    this.replyAllBtn.classList.toggle('hidden', aiCount < 2);
+    this.replyAllBtn.textContent = `Reply to all AI threads (${aiCount})`;
+    this.replyAllBtn.disabled = false;
+    this.checkRepliesBtn.disabled = false;
+    for (const { card } of this.pendingThreads) card.querySelector('.reply-btn').disabled = false;
   }
 
   createThreadCard(thread) {
@@ -553,89 +564,84 @@ class SidebarController {
     card.className = 'comment-thread-card';
     card.dataset.threadId = thread.id;
 
-    const last = thread.lastPost || {};
+    const last = thread.lastPost;
     const quoteHtml = thread.quote
       ? `<div class="comment-thread-quote">"${this.escapeHtml(thread.quote)}"</div>`
       : '';
 
     card.innerHTML = `
       ${quoteHtml}
+      <div class="comment-thread-opening">
+        <strong>${thread.personal ? 'Your comment' : 'AI thread'}</strong>
+        ${this.escapeHtml(thread.posts[0].content)}
+      </div>
       <div class="comment-thread-reply">
-        <span class="comment-thread-author">${this.escapeHtml(last.author || 'Author')}</span>
-        <span class="comment-thread-text">${this.escapeHtml(last.content || '')}</span>
+        <span class="comment-thread-author">${this.escapeHtml(last.author)}</span>
+        <span class="comment-thread-text">${this.escapeHtml(last.content)}</span>
       </div>
       <div class="comment-thread-actions">
-        <button class="small-btn reply-btn">Reply</button>
+        <button class="small-btn reply-btn">Post AI reply</button>
         ${thread.quote ? '<button class="small-btn secondary jump-btn">Show in doc</button>' : ''}
       </div>
-      <div class="comment-thread-result hidden"></div>
+      <div class="comment-thread-result hidden" role="status"></div>
     `;
 
-    card.querySelector('.reply-btn').addEventListener('click', () => this.replyToThread(thread.id, card));
+    card.querySelector('.reply-btn').addEventListener('click', () => this.postReplies([{ thread, card }]));
     card.querySelector('.jump-btn')?.addEventListener('click', () => this.jumpToText(thread.quote));
-
     return card;
   }
 
-  /**
-   * Have Claude draft and post a reply into one thread. The reply goes
-   * straight into the doc, same as the review comments do.
-   */
-  async replyToThread(threadId, card) {
-    const btn = card.querySelector('.reply-btn');
-    const result = card.querySelector('.comment-thread-result');
-
-    btn.disabled = true;
-    btn.textContent = 'Writing...';
-
-    try {
-      const response = await chrome.runtime.sendMessage({
-        type: 'replyToCommentThread',
-        docId: this.currentDocId,
-        threadId,
-        tabId: this.currentTabId,
-        persona: this.personaSelect.value,
-        instructions: this.instructionsInput.value.trim() || null
-      });
-
-      if (response.error) throw new Error(response.error);
-
-      card.classList.add('replied');
-      result.textContent = response.reply;
-      result.classList.remove('hidden');
-      btn.textContent = 'Posted to doc';
-      return true;
-    } catch (error) {
-      console.error('Error replying to thread:', error);
-      result.textContent = `Couldn't reply: ${error.message}`;
-      result.classList.remove('hidden');
-      result.classList.add('error');
-      btn.disabled = false;
-      btn.textContent = 'Retry';
-      return false;
-    }
-  }
-
-  async replyToAllThreads() {
-    const cards = Array.from(this.commentThreads.querySelectorAll('.comment-thread-card:not(.replied)'));
-    if (!cards.length) return;
-
+  async postReplies(entries) {
+    if (!entries.length || this.checkRepliesBtn.disabled) return;
+    const version = this.documentVersion;
+    this.checkRepliesBtn.disabled = true;
     this.replyAllBtn.disabled = true;
-    this.replyAllBtn.textContent = 'Replying...';
+    for (const { card } of this.pendingThreads) card.querySelector('.reply-btn').disabled = true;
 
+    // Serialize writes. If the sidebar switches documents, never send a
+    // remaining thread using the new document's ID or instructions.
     let posted = 0;
-    // Sequential on purpose: each reply is an API write to the user's doc
-    for (const card of cards) {
-      const ok = await this.replyToThread(card.dataset.threadId, card);
-      if (ok) posted++;
-    }
+    for (const { thread, card } of entries) {
+      const btn = card.querySelector('.reply-btn');
+      const result = card.querySelector('.comment-thread-result');
+      btn.textContent = 'Writing…';
+      result.classList.add('hidden');
+      try {
+        const response = await chrome.runtime.sendMessage({
+          type: 'replyToCommentThread',
+          docId: this.currentDocId,
+          threadId: thread.id,
+          target: {
+            lastPostId: thread.lastPost.id,
+            modifiedTime: thread.modifiedTime,
+            personal: thread.personal
+          },
+          tabId: this.currentTabId,
+          persona: this.personaSelect.value,
+          instructions: this.instructionsInput.value.trim() || null
+        });
+        if (version !== this.documentVersion) return;
+        if (response.error) throw new Error(response.error);
 
-    this.replyAllBtn.disabled = false;
-    this.replyAllBtn.textContent = 'Reply to all';
-    this.replyAllBtn.classList.add('hidden');
+        card.classList.add('replied');
+        result.textContent = response.reply;
+        result.classList.remove('error');
+        btn.textContent = 'Posted to doc';
+        this.pendingThreads = this.pendingThreads.filter(entry => entry.card !== card);
+        posted++;
+      } catch (error) {
+        if (version !== this.documentVersion) return;
+        result.textContent = `Couldn't reply: ${error.message}`;
+        result.classList.add('error');
+        btn.textContent = 'Retry';
+      }
+      result.classList.remove('hidden');
+    }
+    this.updateReplyControls();
     this.setRepliesStatus(
-      `Posted ${posted} of ${cards.length} replies to the doc.`,
-      posted === cards.length ? 'ok' : 'error'
+      entries.length === 1 && posted === 1 ? 'AI reply posted to the doc.'
+        : `Posted ${posted} of ${entries.length} replies to the doc.`,
+      posted === entries.length ? 'ok' : 'error'
     );
   }
 

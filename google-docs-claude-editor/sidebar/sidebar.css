@@ -1136,7 +1136,7 @@ main {
   background: #fbfaff;
 }
 
-/* Comment replies — threads in the doc waiting on an answer from Claude */
+/* Comment replies */
 .comment-replies-section {
   margin-top: 16px;
   padding-top: 12px;
@@ -1173,7 +1173,7 @@ main {
 .comment-replies-status {
   font-size: 11px;
   line-height: 1.4;
-  color: #888;
+  color: #666;
   margin: 0 0 8px;
 }
 
@@ -1182,6 +1182,7 @@ main {
 .comment-replies-status.error { color: #dc2626; }
 
 .comment-thread-card {
+  overflow-wrap: anywhere;
   background: #fff;
   border: 1px solid #e0e0e0;
   border-left: 3px solid #6b4ce6;
@@ -1193,6 +1194,22 @@ main {
 .comment-thread-card.replied {
   border-left-color: #16a34a;
   background: #fafffb;
+}
+
+.comment-thread-opening {
+  font-size: 12px;
+  line-height: 1.45;
+  margin-bottom: 6px;
+  color: #555;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.comment-thread-opening strong {
+  display: block;
+  color: #5541a5;
 }
 
 .comment-thread-quote {

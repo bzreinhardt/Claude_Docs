@@ -767,52 +767,69 @@ function normalizeThread(comment) {
 
   const posts = [
     toPost(comment, true),
-    ...(comment.replies || []).filter(r => !r.deleted && r.content).map(r => toPost(r, false))
+    ...(comment.replies || []).filter(r => !r.deleted && r.content?.trim()).map(r => toPost(r, false))
   ];
 
   const last = posts[posts.length - 1];
-  const claudeIsInThread = posts.some(p => p.isClaude);
+  // The AI posts under the user's account too. Keep human-started personal
+  // threads opt-in even after the AI has answered once.
+  const personal = comment.author?.me === true && !posts[0].isClaude;
+  const eligible = personal || posts.some(p => p.isClaude);
 
   return {
     id: comment.id,
+    modifiedTime: comment.modifiedTime,
     quote: comment.quotedFileContent?.value || '',
     resolved: Boolean(comment.resolved),
     posts,
     lastPost: last,
-    // Only continue threads Claude is actually part of — never barge into a
-    // conversation between two humans.
-    needsReply: !comment.resolved && claudeIsInThread && !last.isClaude
+    personal,
+    needsReply: eligible && !comment.deleted && !comment.resolved && !!comment.content?.trim()
+      && !last.isRoot && !last.isClaude
   };
 }
 
 /**
- * List the document's comment threads, flagging the ones where someone has
- * replied to Claude and is waiting on an answer.
+ * Only send eligible threads to the sidebar. Checking never calls the model.
  */
 async function getCommentThreads(docId) {
   try {
     await googleApi.authenticate();
     const { comments } = await googleApi.listComments(docId);
     const threads = (comments || [])
-      .filter(c => !c.deleted && c.content)
-      .map(normalizeThread);
+      .map(normalizeThread)
+      .filter(thread => thread.needsReply);
 
-    return {
-      threads,
-      awaitingReply: threads.filter(t => t.needsReply).length
-    };
+    return { threads, awaitingReply: threads.length };
   } catch (error) {
     console.error('Error listing comment threads:', error);
     return { error: error.message };
   }
 }
 
+const pendingReplies = new Set();
+
+// Drive updates modifiedTime when a comment or any of its replies changes.
+// Recheck the target both before generating and just before posting.
+async function readReplyTarget(docId, threadId, target) {
+  const thread = normalizeThread(await googleApi.getComment(docId, threadId));
+  if (!thread.needsReply || thread.id !== threadId || !target?.lastPostId ||
+      target.lastPostId !== thread.lastPost.id || target.modifiedTime !== thread.modifiedTime ||
+      target.personal !== thread.personal) {
+    throw new Error('The thread changed or no longer needs a reply. Click Check to refresh.');
+  }
+  return thread;
+}
+
 /**
- * Generate and post Claude's reply to one comment thread.
+ * Generate and post an AI reply to one comment thread.
  * The whole document goes along as context, with the commented passage marked
  * in place, so the reply reads the passage where it actually sits.
  */
-async function replyToCommentThread(docId, threadId, tabId = null, { persona = 'balanced', instructions = null } = {}) {
+async function replyToCommentThread(docId, threadId, tabId = null, { persona = 'balanced', instructions = null, target } = {}) {
+  const key = `${docId}:${threadId}`;
+  if (pendingReplies.has(key)) return { error: 'A reply is already in progress.' };
+  pendingReplies.add(key);
   try {
     await initClaudeApi();
     if (!claudeApi) {
@@ -821,19 +838,7 @@ async function replyToCommentThread(docId, threadId, tabId = null, { persona = '
 
     await googleApi.authenticate();
 
-    const { comments } = await googleApi.listComments(docId);
-    const comment = (comments || []).find(c => c.id === threadId && !c.deleted);
-    if (!comment) {
-      return { error: 'Comment thread not found — it may have been deleted' };
-    }
-
-    const thread = normalizeThread(comment);
-    if (thread.resolved) {
-      return { error: 'That thread is already resolved' };
-    }
-    if (thread.lastPost.isClaude) {
-      return { error: 'Claude already has the last word in that thread' };
-    }
+    const thread = await readReplyTarget(docId, threadId, target);
 
     const contextKey = conversationKey(docId, tabId);
     await ensureDocumentContext(contextKey, docId, tabId);
@@ -856,13 +861,13 @@ async function replyToCommentThread(docId, threadId, tabId = null, { persona = '
     if (!replyText) {
       return { error: 'Claude returned an empty reply' };
     }
+    await readReplyTarget(docId, threadId, target);
 
     await googleApi.replyToComment(docId, threadId, `${AI_ATTRIBUTION}:\n${replyText}`);
 
     return { threadId, reply: replyText, quote: thread.quote };
-  } catch (error) {
-    console.error('Error replying to comment thread:', error);
-    return { error: error.message };
+  } finally {
+    pendingReplies.delete(key);
   }
 }
 
@@ -950,6 +955,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       case 'replyToCommentThread':
         return await replyToCommentThread(message.docId, message.threadId, message.tabId, {
+          target: message.target,
           persona: message.persona,
           instructions: message.instructions
         });

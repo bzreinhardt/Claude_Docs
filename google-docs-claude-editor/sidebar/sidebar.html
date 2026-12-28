@@ -87,6 +87,16 @@
               </div>
             </div>
 
+            <div id="comment-replies-section" class="comment-replies-section">
+              <div class="comment-replies-header">
+                <h3>Comment replies <span id="comment-replies-count" class="replies-badge hidden"></span></h3>
+                <button id="check-replies-btn" class="small-btn secondary">Check</button>
+              </div>
+              <p id="comment-replies-status" class="comment-replies-status" role="status">Check for replies to your comments and AI comments. Choose which threads the AI answers in the doc.</p>
+              <div id="comment-threads"></div>
+              <button id="reply-all-btn" class="small-btn hidden">Reply to all AI threads</button>
+            </div>
+
             <div id="suggestions-section" class="hidden">
               <div class="suggestions-header">
                 <div class="bulk-actions">
@@ -125,16 +135,6 @@
               <div id="review-comments"></div>
             </div>
 
-            <!-- Replies to Claude's comments in the doc -->
-            <div id="comment-replies-section" class="comment-replies-section">
-              <div class="comment-replies-header">
-                <h3>Comment replies <span id="comment-replies-count" class="replies-badge hidden"></span></h3>
-                <button id="check-replies-btn" class="small-btn secondary">Check</button>
-              </div>
-              <p id="comment-replies-status" class="comment-replies-status">Replied to a comment Claude left in the doc? Check for threads waiting on an answer.</p>
-              <div id="comment-threads"></div>
-              <button id="reply-all-btn" class="small-btn hidden">Reply to all</button>
-            </div>
           </div>
         </div>
 

@@ -13,7 +13,7 @@ A Chrome extension that lets Claude review Google Docs and suggest edits like a 
 - **High-Level Feedback**: Alongside concrete edits, the edit pass posts an overall assessment as a comment at the top of the doc, plus passage-anchored feedback comments (structure, argument, flow) that don't propose a specific text change
 - **Chat Interface**: Discuss suggestions or ask questions about your document
 - **Selection Support**: Select text and ask Claude about specific passages, always with the whole document as context
-- **Comment Threads**: Reply to Claude's comments in the doc and have it answer back in the same margin thread
+- **Comment Threads**: Ask the AI to answer a reply in a margin thread you or the AI started
 - **Multi-Tab Support**: Works with Google Docs' tab feature (multiple tabs within a single document)
 
 ## Architecture
@@ -131,19 +131,20 @@ The trash button clears only the current Docs tab's chat.
 
 ### Replying to Comment Threads
 
-When you reply to a comment Claude left in the doc, it can answer you back in the
-same margin thread.
+1. After someone replies to your comment or an AI comment, click **Check** under
+   **Comment replies** in the sidebar. Checking reads the doc's threads without calling the model.
+2. Find the opening comment and latest response. Click **Post AI reply** to generate
+   and immediately post an AI-labeled response in that thread under your Google account.
+3. Click **Check** again after the next human reply to continue the conversation.
 
-1. Reply to one of Claude's comments in the Google Doc as you would to any collaborator
-2. In the sidebar's **Comment replies** section, click **Check**
-3. Threads waiting on an answer are listed with the passage and your reply
-4. Click **Reply** on a thread (or **Reply to all**) — Claude drafts an answer and posts it into the thread
+The model gets the thread, the quoted passage when available, and document context
+from the active Docs tab. Sidebar chat history stays separate. For multi-tab docs,
+open the tab containing the passage before posting.
 
-Claude sees the whole document plus the full back-and-forth of that thread, with the
-commented passage marked in place, so it answers what you actually said rather than
-restating its original comment. It only continues threads it is already part of —
-comment conversations between humans are left alone — and it won't reply twice in a
-row, so there's no loop.
+**Reply to all AI threads** skips comments you started manually, even after an AI
+reply. Those threads always require an individual click. Resolved threads and
+threads with an AI answer as the latest post are skipped. If a thread changes
+while a reply is being generated, check again to review the latest response.
 
 ### Choosing a Model
 

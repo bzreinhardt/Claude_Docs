@@ -495,13 +495,18 @@ export class GoogleDocsAPI {
     };
   }
 
+  async getComment(documentId, commentId) {
+    const url = `${DRIVE_API_BASE}/files/${documentId}/comments/${encodeURIComponent(commentId)}?fields=*`;
+    return this.apiRequest(url);
+  }
+
   /**
    * Post a reply into an existing comment thread.
    * Like comments.create, Drive v3 replies.create REQUIRES the fields
    * parameter — without it the API returns 400 and no reply is created.
    */
   async replyToComment(documentId, commentId, content) {
-    const url = `${DRIVE_API_BASE}/files/${documentId}/comments/${commentId}/replies?fields=*`;
+    const url = `${DRIVE_API_BASE}/files/${documentId}/comments/${encodeURIComponent(commentId)}/replies?fields=*`;
     return this.apiRequest(url, {
       method: 'POST',
       body: JSON.stringify({ content })
