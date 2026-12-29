@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -23,6 +24,14 @@ def write_file(path, data, mode):
     source.replace(path)
 
 
+def build_pdf_reader():
+    with tempfile.TemporaryDirectory() as tmp:
+        binary = Path(tmp) / "pdf-text"
+        subprocess.run(["/usr/bin/swiftc", "-module-cache-path", str(Path(tmp) / "modules"),
+                        str(Path(__file__).with_name("pdf-text.swift")), "-o", str(binary)], check=True)
+        return binary.read_bytes()
+
+
 def install(extension_id, browser, support):
     if not re.fullmatch("[a-p]{32}", extension_id):
         raise ValueError("Expected the 32-letter ID from the extension details page.")
@@ -38,6 +47,8 @@ def install(extension_id, browser, support):
     }
     if manifest.exists() and json.loads(manifest.read_text()) != entry:
         raise ValueError(f"A different host is already registered in {manifest}.")
+    if sys.platform == "darwin":
+        write_file(directory / "pdf-text", build_pdf_reader(), 0o700)
     write_file(binary, Path(__file__).with_name("host.py").read_bytes(), 0o700)
     write_file(manifest, (json.dumps(entry, indent=2) + "\n").encode(), 0o600)
     return manifest

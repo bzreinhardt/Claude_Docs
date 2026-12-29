@@ -1,5 +1,7 @@
 #!/usr/bin/python3 -I
 """One native-messaging request per process. Never accept executable paths or flags."""
+import base64
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 HOST = "com.bzreinhardt.docs_editor"
 HOME = Path.home()
@@ -154,8 +157,59 @@ def generate(provider, model, prompt, cwd):
     return None
 
 
+def extract_attachment(request, cwd):
+    # Import is a local operation. No subscription client or network is needed.
+    kind = request.get("format")
+    if kind not in ("pdf", "docx", "doc"):
+        raise Failure("format", "Choose a PDF or Word document.")
+    try:
+        data = base64.b64decode(request["data"], validate=True)
+    except (KeyError, ValueError, TypeError):
+        raise Failure("format", "Could not read the attachment.")
+    if len(data) > 5 * 1024 * 1024:
+        raise Failure("size", "Choose a file under 5 MB.")
+    invalid = Failure("format", "Could not read this file. Try exporting it as plain text.")
+    if kind == "pdf":
+        if b"%PDF-" not in data[:1024]:
+            raise invalid
+        command = [str(Path(__file__).with_name("pdf-text"))]
+    else:
+        if kind == "docx":
+            try:
+                with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                    archive.getinfo("word/document.xml")
+                    if sum(item.file_size for item in archive.infolist()) > 50 * 1024 * 1024:
+                        raise Failure("size", "Word document is too large after decompression.")
+            except (KeyError, zipfile.BadZipFile):
+                raise invalid
+        elif not data.startswith(bytes.fromhex("d0cf11e0a1b11ae1")):
+            raise invalid
+        command = ["/usr/bin/textutil", "-format", kind, "-convert", "txt",
+                   "-encoding", "UTF-8", "-noload", "-stdin", "-stdout"]
+    try:
+        result = subprocess.run(command, input=data, capture_output=True, env=ENV, cwd=cwd, timeout=30)
+    except FileNotFoundError:
+        raise Failure("missing", "Update the Docs Editor companion to import this file.")
+    except (OSError, subprocess.TimeoutExpired):
+        raise invalid
+    if kind == "pdf" and result.returncode == 3:
+        raise Failure("locked", "Unlock the PDF before attaching it.")
+    if (kind == "pdf" and result.returncode == 2) or len(result.stdout) > 400000:
+        raise Failure("size", "Attach a shorter excerpt of up to 100,000 characters.")
+    if result.returncode:
+        raise invalid
+    text = result.stdout.decode("utf-8", errors="replace").strip()
+    if not text:
+        raise Failure("empty", "No readable text. For scans, use OCR first.")
+    if len(text) > 100000:
+        raise Failure("size", "Attach a shorter excerpt of up to 100,000 characters.")
+    return {"ok": True, "text": text}
+
+
 def handle(request):
     with tempfile.TemporaryDirectory(prefix="docs-editor-") as cwd:
+        if request.get("type") == "extract":
+            return extract_attachment(request, cwd)
         if request.get("type") == "status":
             providers = {}
             for provider in CLIENTS:
