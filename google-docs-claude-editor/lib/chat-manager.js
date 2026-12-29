@@ -128,7 +128,7 @@ export class ChatManager {
     const { selection = null } = options;
     const conversation = this.getConversation(docId);
 
-    let prompt = `You are Claude, an AI assistant helping a user edit and improve their Google Doc.
+    let prompt = `You are an AI assistant helping a user edit and improve their Google Doc.
 
 Document Title: ${conversation.documentTitle || 'Untitled Document'}`;
 

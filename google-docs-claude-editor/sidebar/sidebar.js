@@ -19,6 +19,7 @@ class SidebarController {
     this.bindElements();
     this.bindEvents();
     this.setupResizeHandler();
+    await this.modelPicker.ready;
     await this.loadModelSelection();
     await this.checkCurrentTab();
   }
@@ -29,8 +30,7 @@ class SidebarController {
       notDocs: document.getElementById('not-docs-view'),
       main: document.getElementById('main-view'),
       error: document.getElementById('error-view'),
-      auth: document.getElementById('auth-view'),
-      apiKey: document.getElementById('apikey-view')
+      auth: document.getElementById('auth-view')
     };
 
     // Elements
@@ -49,7 +49,6 @@ class SidebarController {
     this.errorMessage = document.querySelector('.error-message');
     this.retryBtn = document.getElementById('retry-btn');
     this.authBtn = document.getElementById('auth-btn');
-    this.openOptionsBtn = document.getElementById('open-options-btn');
     this.settingsBtn = document.getElementById('settings-btn');
 
     // Panel elements
@@ -123,7 +122,6 @@ class SidebarController {
     this.rejectAllBtn.addEventListener('click', () => this.rejectAll());
     this.retryBtn.addEventListener('click', () => this.getSuggestions());
     this.authBtn.addEventListener('click', () => this.authenticate());
-    this.openOptionsBtn.addEventListener('click', () => this.openOptions());
     this.settingsBtn.addEventListener('click', () => this.openOptions());
 
     // Panel toggle
@@ -246,6 +244,7 @@ class SidebarController {
 
       // Reset only the view. A document's saved chat survives navigation.
       if (conversationKey(newDocId, newTabId) !== conversationKey(this.currentDocId, this.currentTabId)) {
+        document.getElementById('paid-retry').close('cancel');
         this.documentVersion++;
         this.currentDocId = newDocId;
         this.currentTabId = newTabId;
@@ -290,13 +289,6 @@ class SidebarController {
       this.docTitle.textContent = titleText;
       this.docStatus.textContent = this.currentTabId ? `Tab: ${this.currentTabId}` : 'Document detected';
 
-      // Check if API key is configured
-      const { openrouterApiKey } = await chrome.storage.sync.get('openrouterApiKey');
-      if (!openrouterApiKey) {
-        this.showView('apiKey');
-        return;
-      }
-
       if (check === this.tabCheck) this.showView('main');
     } catch (error) {
       if (check !== this.tabCheck) return;
@@ -316,6 +308,44 @@ class SidebarController {
     this.suggestionsPanel.classList.toggle('collapsed');
   }
 
+  async requestModel(message) {
+    const version = this.documentVersion;
+    const requestId = crypto.randomUUID();
+    const model = this.modelPicker.value;
+    const billingMode = this.modelPicker.billing.value;
+    const dialog = document.getElementById('paid-retry');
+    const stillCurrent = () => version === this.documentVersion &&
+      model === this.modelPicker.value && this.modelPicker.billing.value === 'preferred';
+    // Only the window that started this particular action may authorize it.
+    const approve = (event, sender, respond) => {
+      if (event.type !== 'confirmOpenRouter' || event.requestId !== requestId) return;
+      if (!stillCurrent() || event.model !== model || dialog.open || document.hidden) {
+        respond({ approved: false });
+        return;
+      }
+      const action = {
+        getReview: 'review', getSuggestions: 'edit request',
+        replyToCommentThread: 'comment reply', sendChatMessage: 'chat message'
+      }[message.type];
+      document.getElementById('paid-retry-detail').textContent =
+        `Send this ${action} and its document context to ${this.modelSelect.selectedOptions[0].textContent} through OpenRouter? This uses paid credits for one request.`;
+      dialog.returnValue = 'cancel';
+      const timer = setTimeout(() => dialog.close('cancel'), 25000);
+      dialog.addEventListener('close', () => {
+        clearTimeout(timer);
+        respond({ approved: dialog.returnValue === 'approve' && stillCurrent() });
+      }, { once: true });
+      dialog.showModal();
+      return true;
+    };
+    if (billingMode === 'preferred') chrome.runtime.onMessage.addListener(approve);
+    try {
+      return await chrome.runtime.sendMessage({ ...message, requestId, model, billingMode });
+    } finally {
+      if (billingMode === 'preferred') chrome.runtime.onMessage.removeListener(approve);
+    }
+  }
+
   async getSuggestions() {
     const version = this.documentVersion;
     try {
@@ -327,7 +357,7 @@ class SidebarController {
       this.updateProgress(10, 'Authenticating with Google...');
 
       // Request suggestions from background service worker
-      const response = await chrome.runtime.sendMessage({
+      const response = await this.requestModel({
         type: 'getSuggestions',
         docId: this.currentDocId,
         tabId: this.currentTabId,
@@ -376,7 +406,7 @@ class SidebarController {
 
       const persona = this.personaSelect.value || 'balanced';
 
-      const response = await chrome.runtime.sendMessage({
+      const response = await this.requestModel({
         type: 'getReview',
         docId: this.currentDocId,
         tabId: this.currentTabId,
@@ -388,10 +418,6 @@ class SidebarController {
       if (response.error) {
         if (response.error === 'auth_required') {
           this.showView('auth');
-          return;
-        }
-        if (response.error === 'api_key_required') {
-          this.showView('apiKey');
           return;
         }
         throw new Error(response.error);
@@ -591,7 +617,7 @@ class SidebarController {
       btn.textContent = 'Writing…';
       result.classList.add('hidden');
       try {
-        const response = await chrome.runtime.sendMessage({
+        const response = await this.requestModel({
           type: 'replyToCommentThread',
           docId: this.currentDocId,
           threadId: thread.id,
@@ -712,7 +738,7 @@ class SidebarController {
   }
 
   /**
-   * Show Claude's overall assessment above the suggestion list (it's also
+   * Show the overall assessment above the suggestion list (it's also
    * posted as a comment at the top of the doc).
    */
   showEditsOverview(overview) {
@@ -1097,7 +1123,7 @@ Can you explain more about why this change would improve the document?`;
     this.setChatBusy(true);
 
     try {
-      const response = await chrome.runtime.sendMessage({
+      const response = await this.requestModel({
         type: 'sendChatMessage',
         docId: this.currentDocId,
         tabId: this.currentTabId,
@@ -1192,7 +1218,7 @@ Can you explain more about why this change would improve the document?`;
       : this.escapeHtml(content);
 
     msgEl.innerHTML = `
-      <div class="chat-message-sender">${role === 'user' ? 'You' : 'Claude'}</div>
+      <div class="chat-message-sender">${role === 'user' ? 'You' : 'Assistant'}</div>
       ${contextHtml}
       <div class="chat-message-content markdown">${contentHtml}</div>
     `;
@@ -1205,7 +1231,7 @@ Can you explain more about why this change would improve the document?`;
     const msgEl = document.createElement('div');
     msgEl.className = 'chat-message assistant loading';
     msgEl.innerHTML = `
-      <div class="chat-message-sender">Claude</div>
+      <div class="chat-message-sender">Assistant</div>
       <div class="chat-message-content">
         <div class="typing-indicator">
           <span></span>

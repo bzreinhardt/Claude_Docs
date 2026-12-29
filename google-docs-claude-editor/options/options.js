@@ -2,6 +2,7 @@
 
 import { resolveModel } from '../lib/claude-api.js';
 import { ModelPicker } from '../lib/model-picker.js';
+import { callCompanion, geminiModels } from '../lib/billing.js';
 
 class OptionsController {
   constructor() {
@@ -11,6 +12,7 @@ class OptionsController {
   async init() {
     this.bindElements();
     this.bindEvents();
+    await this.modelPicker.ready;
     await this.loadSettings();
     await this.checkAuthStatus();
     await this.loadSamples();
@@ -18,7 +20,10 @@ class OptionsController {
   }
 
   bindElements() {
+    document.getElementById('version').textContent = 'v' + chrome.runtime.getManifest().version;
     this.apiKeyInput = document.getElementById('api-key-input');
+    this.checkCompanionBtn = document.getElementById('check-companion');
+    this.companionStatus = document.getElementById('companion-status');
     this.modelPicker = new ModelPicker(document.getElementById('model-select'), {
       customInput: document.getElementById('custom-model-input'),
       refreshButton: document.getElementById('refresh-models'),
@@ -50,6 +55,7 @@ class OptionsController {
   }
 
   bindEvents() {
+    this.checkCompanionBtn.addEventListener('click', () => this.checkCompanion());
     this.toggleVisibilityBtn.addEventListener('click', () => this.toggleApiKeyVisibility());
     this.saveBtn.addEventListener('click', () => this.saveSettings());
     this.googleAuthBtn.addEventListener('click', () => this.authenticateGoogle());
@@ -63,6 +69,29 @@ class OptionsController {
     this.saveProfileBtn.addEventListener('click', () => this.saveProfile());
     this.cancelProfileBtn.addEventListener('click', () => this.cancelEditingProfile());
     this.resetStyleBtn.addEventListener('click', () => this.resetStyleData());
+  }
+
+  async checkCompanion() {
+    this.checkCompanionBtn.disabled = true;
+    this.companionStatus.textContent = 'Checking local sign-ins…';
+    try {
+      const { providers } = await callCompanion({ type: 'status' });
+      const gemini = providers.google.ready ? geminiModels(providers.google.account) : [];
+      await chrome.storage.local.set({
+        geminiAvailability: { updated: Date.now(), models: gemini }
+      }).catch(() => {});
+      const labels = { openai: 'Codex', anthropic: 'Claude Code', google: 'Antigravity' };
+      this.companionStatus.textContent = Object.entries(labels).map(([id, name]) => {
+        const { ready, error, account } = providers[id];
+        if (!ready) return `${name} · ${error}`;
+        const detail = id === 'google' ? gemini.join(', ') : account;
+        return `${name} · Connected (${detail})`;
+      }).join('\n');
+    } catch {
+      this.companionStatus.textContent = 'Companion unavailable. Follow the macOS installation steps in the README. Extension ID is ' + chrome.runtime.id;
+    } finally {
+      this.checkCompanionBtn.disabled = false;
+    }
   }
 
   toggleApiKeyVisibility() {
@@ -108,7 +137,12 @@ class OptionsController {
       const apiKey = this.apiKeyInput.value.trim();
 
       // Validate API key format
-      if (apiKey && !apiKey.startsWith('sk-or-')) {
+      const mode = this.modelPicker.billing.value;
+      if (mode !== 'subscription' && !apiKey) {
+        this.showStatus('Enter an OpenRouter key for this billing mode.', 'error');
+        return;
+      }
+      if (mode !== 'subscription' && !apiKey.startsWith('sk-or-')) {
         this.showStatus('Invalid API key format. Should start with sk-or-', 'error');
         return;
       }
@@ -134,11 +168,13 @@ class OptionsController {
 
       // Save to storage
       await chrome.storage.sync.set({
-        openrouterApiKey: apiKey,
+        ...(mode !== 'subscription' && { openrouterApiKey: apiKey }),
         claudeModel,
         editingStyle,
         focusAreas
       });
+      await chrome.storage.local.set({ billingMode: mode, fableIncluded: this.modelPicker.fable.checked });
+      this.modelPicker.billingEdited = false;
 
       this.showStatus('Settings saved successfully!', 'success');
     } catch (error) {

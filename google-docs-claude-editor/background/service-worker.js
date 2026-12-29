@@ -2,14 +2,15 @@
 // Orchestrates API calls and manages extension state
 
 import { GoogleDocsAPI } from '../lib/google-api.js';
-import { ClaudeAPI, getAttributionName } from '../lib/claude-api.js';
+import { ClaudeAPI, getAttributionName, resolveModel } from '../lib/claude-api.js';
+import { billingMode } from '../lib/billing.js';
+import { CATALOG_KEY } from '../lib/model-catalog.js';
 import { DocumentParser } from '../lib/document-parser.js';
 import { ChatManager, conversationKey } from '../lib/chat-manager.js';
 import { StyleManager } from '../lib/style-manager.js';
 
 // Initialize API clients
 const googleApi = new GoogleDocsAPI();
-let claudeApi = null;
 const chatManager = new ChatManager();
 const styleManager = new StyleManager();
 
@@ -24,8 +25,8 @@ const HIGHLIGHT_COLOR = { red: 1, green: 0.95, blue: 0.6 };
 // Suggestions and comments are authored by the signed-in user's Google
 // account, so the doc shows their name — this prefix makes it unmistakable
 // in the comment text itself that the content came from an AI, and which one.
-function aiAttribution() {
-  return `🤖 ${getAttributionName(claudeApi?.model)} (AI)`;
+function aiAttribution(claudeApi) {
+  return `🤖 ${getAttributionName(claudeApi.model)} (AI)`;
 }
 
 // Matches the banner whichever model wrote it, including the original
@@ -123,20 +124,36 @@ async function applySuggestedEdit(docId, suggestion, tabId) {
   return extractCreatedSuggestionIds(response);
 }
 
-/**
- * Initialize Claude API with stored key
- */
-async function initClaudeApi() {
+// Snapshot the model and payment choice for one action. Changing a setting
+// during generation must not relabel comments or authorize a paid request.
+async function initClaudeApi(request = {}) {
   const { openrouterApiKey, claudeModel } = await chrome.storage.sync.get(['openrouterApiKey', 'claudeModel']);
-  if (openrouterApiKey) {
-    if (claudeApi) {
-      claudeApi.setApiKey(openrouterApiKey);
-      claudeApi.setModel(claudeModel);
-    } else {
-      claudeApi = new ClaudeAPI(openrouterApiKey, claudeModel);
-    }
+  const model = resolveModel(claudeModel);
+  const keys = ['billingMode', 'fableIncluded'];
+  if (model.startsWith('~')) keys.push(CATALOG_KEY);
+  const local = await chrome.storage.local.get(keys);
+  const mode = billingMode(local.billingMode);
+  if (request.billingMode && (request.billingMode !== mode || request.model !== model)) {
+    throw new Error('The model or billing choice changed. Please try again.');
   }
-  return claudeApi;
+  if (mode === 'openrouter' && !openrouterApiKey) {
+    throw new Error('Add your OpenRouter API key in Settings or choose Subscription only.');
+  }
+  // Background operations (style learning) have no user to ask for a paid retry.
+  const approveRetry = request.requestId && mode === 'preferred' ? async () => {
+    if (!openrouterApiKey) throw new Error('Subscription limit reached. No OpenRouter key is configured.');
+    const reply = await chrome.runtime.sendMessage({
+      type: 'confirmOpenRouter', requestId: request.requestId, model
+    }).catch(() => null);
+    if (reply?.approved !== true) return false;
+    const current = await chrome.storage.local.get('billingMode');
+    const saved = await chrome.storage.sync.get(['openrouterApiKey', 'claudeModel']);
+    return current.billingMode === mode && resolveModel(saved.claudeModel) === model &&
+      saved.openrouterApiKey === openrouterApiKey;
+  } : null;
+  return new ClaudeAPI(openrouterApiKey, model, {
+    mode, fableIncluded: local.fableIncluded, catalog: local[CATALOG_KEY], approveRetry
+  });
 }
 
 /**
@@ -157,13 +174,10 @@ function sendProgress(progress, text) {
  * @param {string} docId - The document ID
  * @param {string|null} tabId - The tab ID (for multi-tab documents)
  */
-async function getSuggestions(docId, tabId = null, instructions = null) {
+async function getSuggestions(docId, tabId, request) {
   try {
-    // Ensure we have Claude API initialized
-    await initClaudeApi();
-    if (!claudeApi) {
-      return { error: 'api_key_required' };
-    }
+    const { instructions } = request;
+    const claudeApi = await initClaudeApi(request);
 
     sendProgress(10, 'Authenticating with Google...');
 
@@ -201,7 +215,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
     const cacheKey = tabId ? `${docId}:${tabId}` : docId;
     documentCache.set(cacheKey, { document, parsed, parser, tabId: parsed.tabId });
 
-    sendProgress(50, 'Analyzing with Claude...');
+    sendProgress(50, 'Analyzing the document...');
 
     // Get editing preferences
     const { editingStyle, focusAreas } = await chrome.storage.sync.get([
@@ -290,7 +304,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
       if (suggestion.type === 'comment_only') {
         await postAnchoredExplanation(
           suggestion,
-          `${aiAttribution()} — feedback [${suggestion.category}]:\n${suggestion.explanation}`
+          `${aiAttribution(claudeApi)} — feedback [${suggestion.category}]:\n${suggestion.explanation}`
         );
         suggestion.applied = 'comment';
         continue;
@@ -304,7 +318,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
         if (suggestionReplies === false) {
           await postAnchoredExplanation(
             suggestion,
-            `${aiAttribution()} — why I suggested this edit [${suggestion.category}]:\n${suggestion.explanation}`
+            `${aiAttribution(claudeApi)} — why I suggested this edit [${suggestion.category}]:\n${suggestion.explanation}`
           );
           explained = true;
         }
@@ -324,7 +338,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
               await googleApi.addSuggestionReply(
                 docId,
                 suggestion.suggestionIds[0],
-                `${aiAttribution()} [${suggestion.category}]: ${suggestion.explanation}`
+                `${aiAttribution(claudeApi)} [${suggestion.category}]: ${suggestion.explanation}`
               );
               docWrite.commentsPosted++;
               if (suggestionReplies === undefined) {
@@ -337,7 +351,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
               await setCapability('suggestionReplies', false);
               await postAnchoredExplanation(
                 suggestion,
-                `${aiAttribution()} — why I suggested this edit [${suggestion.category}]:\n${suggestion.explanation}`
+                `${aiAttribution(claudeApi)} — why I suggested this edit [${suggestion.category}]:\n${suggestion.explanation}`
               );
             }
           }
@@ -354,7 +368,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
       if (!explained) {
         await postAnchoredExplanation(
           suggestion,
-          `${aiAttribution()} — suggested edit [${suggestion.category}]:\n${suggestion.explanation}\n\nSuggested: ${suggestion.suggested_text || '(delete)'}`
+          `${aiAttribution(claudeApi)} — suggested edit [${suggestion.category}]:\n${suggestion.explanation}\n\nSuggested: ${suggestion.suggested_text || '(delete)'}`
         );
       }
 
@@ -389,7 +403,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
         const overviewPosition = parser.getDocumentRange(0, Math.min(parsed.text.length, 80));
         await postComment(
           docId,
-          `${aiAttribution()} — overall feedback on this document:\n\n${overview}`,
+          `${aiAttribution(claudeApi)} — overall feedback on this document:\n\n${overview}`,
           overviewPosition,
           actualTabId,
           null
@@ -436,12 +450,10 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
  * @param {string|null} tabId - The tab ID (for multi-tab documents)
  * @param {Object} options - { persona, instructions, postComments }
  */
-async function getReview(docId, tabId = null, { persona = 'balanced', instructions = null, postComments = true } = {}) {
+async function getReview(docId, tabId, request) {
   try {
-    await initClaudeApi();
-    if (!claudeApi) {
-      return { error: 'api_key_required' };
-    }
+    const { persona = 'balanced', instructions = null, postComments = true } = request;
+    const claudeApi = await initClaudeApi(request);
 
     sendProgress(10, 'Authenticating with Google...');
 
@@ -495,7 +507,7 @@ async function getReview(docId, tabId = null, { persona = 'balanced', instructio
       try {
         const result = await postComment(
           docId,
-          `${aiAttribution()} — ${kindLabels[comment.kind] || comment.kind}:\n${comment.comment}`,
+          `${aiAttribution(claudeApi)} — ${kindLabels[comment.kind] || comment.kind}:\n${comment.comment}`,
           position,
           parsed.tabId,
           comment.quote || null
@@ -833,15 +845,13 @@ async function readReplyTarget(docId, threadId, target) {
  * The whole document goes along as context, with the commented passage marked
  * in place, so the reply reads the passage where it actually sits.
  */
-async function replyToCommentThread(docId, threadId, tabId = null, { persona = 'balanced', instructions = null, target } = {}) {
+async function replyToCommentThread(docId, threadId, tabId, request) {
+  const { persona = 'balanced', instructions = null, target } = request;
   const key = `${docId}:${threadId}`;
   if (pendingReplies.has(key)) return { error: 'A reply is already in progress.' };
   pendingReplies.add(key);
   try {
-    await initClaudeApi();
-    if (!claudeApi) {
-      return { error: 'API key not configured' };
-    }
+    const claudeApi = await initClaudeApi(request);
 
     await googleApi.authenticate();
 
@@ -866,11 +876,11 @@ async function replyToCommentThread(docId, threadId, tabId = null, { persona = '
     })).trim();
 
     if (!replyText) {
-      return { error: 'Claude returned an empty reply' };
+      return { error: 'The model returned an empty reply' };
     }
     await readReplyTarget(docId, threadId, target);
 
-    await googleApi.replyToComment(docId, threadId, `${aiAttribution()}:\n${replyText}`);
+    await googleApi.replyToComment(docId, threadId, `${aiAttribution(claudeApi)}:\n${replyText}`);
 
     return { threadId, reply: replyText, quote: thread.quote };
   } finally {
@@ -881,11 +891,11 @@ async function replyToCommentThread(docId, threadId, tabId = null, { persona = '
 /**
  * Handle chat message
  */
-async function handleChatMessage(docId, userMessage, suggestions, tabId = null, { instructions = null, selection = null } = {}) {
+async function handleChatMessage(docId, userMessage, suggestions, tabId, request) {
+  const { instructions = null, selection = null } = request;
   const contextKey = conversationKey(docId, tabId);
   return chatManager.sendMessage(contextKey, userMessage, selection, async messages => {
-    await initClaudeApi();
-    if (!claudeApi) throw new Error('API key not configured');
+    const claudeApi = await initClaudeApi(request);
 
     // Every chat turn gets the whole document as context — including turns
     // about a selected passage, which only makes sense read in context.
@@ -916,14 +926,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handleAsync = async () => {
     switch (message.type) {
       case 'getSuggestions':
-        return await getSuggestions(message.docId, message.tabId, message.instructions);
+        return await getSuggestions(message.docId, message.tabId, message);
 
       case 'getReview':
-        return await getReview(message.docId, message.tabId, {
-          persona: message.persona,
-          instructions: message.instructions,
-          postComments: message.postComments !== false
-        });
+        return await getReview(message.docId, message.tabId, message);
 
       case 'acceptSuggestion':
         return await acceptSuggestion(message.docId, message.suggestion, message.tabId);
@@ -952,20 +958,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return { received: true };
 
       case 'sendChatMessage':
-        return await handleChatMessage(message.docId, message.message, message.suggestions, message.tabId, {
-          instructions: message.instructions,
-          selection: message.selection
-        });
+        return await handleChatMessage(message.docId, message.message, message.suggestions, message.tabId, message);
 
       case 'getCommentThreads':
         return await getCommentThreads(message.docId);
 
       case 'replyToCommentThread':
-        return await replyToCommentThread(message.docId, message.threadId, message.tabId, {
-          target: message.target,
-          persona: message.persona,
-          instructions: message.instructions
-        });
+        return await replyToCommentThread(message.docId, message.threadId, message.tabId, message);
 
       case 'getChatHistory': {
         const historyKey = conversationKey(message.docId, message.tabId);
@@ -1015,11 +1014,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (shouldRegen) {
           // Trigger profile regeneration in the background
           try {
-            await initClaudeApi();
-            if (claudeApi) {
-              await styleManager.generateStyleProfile(claudeApi);
-              console.log('Style profile regenerated after feedback threshold');
-            }
+            const claudeApi = await initClaudeApi();
+            await styleManager.generateStyleProfile(claudeApi);
+            console.log('Style profile regenerated after feedback threshold');
           } catch (regenError) {
             console.warn('Failed to regenerate style profile:', regenError);
           }
@@ -1048,11 +1045,4 @@ chrome.runtime.onInstalled.addListener(() => {
   // Set up side panel to open on action click
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })
     .catch((error) => console.error('Error setting panel behavior:', error));
-});
-
-// Listen for storage changes to update API key
-chrome.storage.onChanged.addListener((changes, namespace) => {
-  if (namespace === 'sync' && (changes.openrouterApiKey || changes.claudeModel)) {
-    initClaudeApi();
-  }
 });

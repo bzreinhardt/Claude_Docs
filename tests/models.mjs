@@ -34,7 +34,7 @@ test('chat sends the selected alias unchanged with the same token budget as a fi
     requests.push(JSON.parse(options.body));
     return Response.json({ choices: [{ message: { content: 'Reply' } }] });
   });
-  const api = new ClaudeAPI('test');
+  const api = new ClaudeAPI('test', DEFAULT_MODEL, { mode: 'openrouter' });
   for (const model of ['~anthropic/claude-opus-latest', '~openai/gpt-astra-latest']) {
     api.setModel(model);
     assert.equal(await api.sendChatMessage('system', []), 'Reply');

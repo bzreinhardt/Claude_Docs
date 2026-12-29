@@ -637,6 +637,8 @@ main {
 
 #chat-input {
   flex: 1;
+  min-height: 36px;
+  min-width: 0;
   padding: 8px 12px;
   border: 1px solid #e0e0e0;
   border-radius: 20px;
@@ -912,6 +914,39 @@ main {
 .feedback-controls select:focus {
   outline: none;
   border-color: #6b4ce6;
+}
+
+.billing-controls {
+  align-items: center;
+}
+
+.billing-controls select {
+  flex: 1;
+}
+
+#model-route {
+  color: #5c5272;
+  font-size: 11px;
+  margin: -2px 0 8px;
+}
+
+#paid-retry {
+  margin: auto;
+  width: min(340px, 94%);
+  padding: 18px;
+  border: 0;
+  border-radius: 12px;
+  color: #23202a;
+}
+
+#paid-retry::backdrop {
+  background: rgba(30, 25, 50, 0.42);
+}
+
+#paid-retry-detail {
+  margin: 12px 0 16px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 /* Action buttons row */

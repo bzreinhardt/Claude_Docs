@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Claude Google Docs Editor",
-  "version": "1.1.0",
-  "description": "Let Claude review your Google Docs and suggest edits like a human collaborator",
+  "version": "1.2.0",
+  "description": "Edit, review and discuss Google Docs using subscriptions for Claude, GPT or Gemini, or an OpenRouter API key.",
   "minimum_chrome_version": "114",
 
   "permissions": [
@@ -11,7 +11,8 @@
     "activeTab",
     "scripting",
     "sidePanel",
-    "clipboardRead"
+    "clipboardRead",
+    "nativeMessaging"
   ],
 
   "host_permissions": [

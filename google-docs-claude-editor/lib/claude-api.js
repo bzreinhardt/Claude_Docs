@@ -1,4 +1,5 @@
-// Claude API wrapper, routed through OpenRouter
+// Shared editing prompts for subscription clients and OpenRouter.
+import { trySubscription } from './billing.js';
 
 export const OPENROUTER_API_BASE = 'https://openrouter.ai/api/v1';
 
@@ -104,9 +105,10 @@ export const REVIEWER_PERSONAS = {
 };
 
 export class ClaudeAPI {
-  constructor(apiKey, model = DEFAULT_MODEL) {
+  constructor(apiKey, model = DEFAULT_MODEL, billing = {}) {
     this.apiKey = apiKey;
     this.model = resolveModel(model);
+    this.billing = billing;
   }
 
   /**
@@ -445,19 +447,18 @@ Analyze the document and return your suggestions as JSON.`;
   }
 
   /**
-   * Create a message via OpenRouter.
+   * Route one model request using the billing choice captured for this action.
    *
    * Takes Anthropic Messages-style params ({model, max_tokens, system, messages})
    * and returns an Anthropic-style response ({content: [{type, text}]}), so
    * callers don't need to know about OpenRouter's chat-completions format.
    */
   async createMessage(params) {
-    if (!this.apiKey) {
-      throw new Error('API key not configured');
-    }
-
     const { model, max_tokens, system, messages } = params;
     const modelId = model || this.model;
+    const subscription = await trySubscription({ model: modelId, system, messages }, this.billing);
+    if (subscription) return subscription;
+    if (!this.apiKey) throw new Error('Add your OpenRouter API key in Settings.');
     const body = {
       model: modelId,
       // Most non-Anthropic models on OpenRouter reason before answering, and

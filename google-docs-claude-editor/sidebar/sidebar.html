@@ -61,6 +61,14 @@
                   <textarea id="instructions-input" placeholder="e.g. &quot;Focus on making the tone more professional&quot; or &quot;Check for consistency in technical terminology&quot;" rows="3"></textarea>
                 </div>
               </div>
+              <div class="feedback-controls billing-controls">
+                <label for="billing-select" class="control-label">Billing</label>
+                <select id="billing-select">
+                  <option value="subscription">Subscription only</option>
+                  <option value="preferred">Subscription preferred</option>
+                  <option value="openrouter">OpenRouter (paid)</option>
+                </select>
+              </div>
               <div class="feedback-controls">
                 <label class="control-field">
                   <span class="control-label">Model</span>
@@ -71,6 +79,7 @@
                   <select id="persona-select" title="Reviewer persona for reviews"></select>
                 </label>
               </div>
+              <div id="model-route" role="status"></div>
               <div class="action-buttons">
                 <button id="get-suggestions-btn" class="primary-btn">
                   Get Edits
@@ -200,15 +209,19 @@
         <p class="message">Please sign in with Google to continue</p>
         <button id="auth-btn" class="primary-btn">Sign in with Google</button>
       </div>
-
-      <!-- API key required view -->
-      <div id="apikey-view" class="view hidden">
-        <p class="message">Please configure your OpenRouter API key</p>
-        <button id="open-options-btn" class="primary-btn">Open Settings</button>
-      </div>
     </main>
   </div>
 
+  <dialog id="paid-retry">
+    <form method="dialog">
+      <h3>Subscription limit reached</h3>
+      <p id="paid-retry-detail"></p>
+      <div class="action-buttons">
+        <button class="small-btn secondary" value="cancel" autofocus>Cancel</button>
+        <button class="small-btn primary" value="approve">Use OpenRouter once</button>
+      </div>
+    </form>
+  </dialog>
   <script src="sidebar.js" type="module"></script>
 </body>
 </html>
