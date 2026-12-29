@@ -6,7 +6,7 @@ A Chrome extension that lets Claude review Google Docs and suggest edits like a 
 
 - **Document Analysis**: Analyzes Google Docs content for grammar, clarity, conciseness, and tone
 - **Human-Like Reviews**: Get a whole-document review from a chosen reviewer persona (balanced editor, tough editor, supportive peer, target reader, or subject-matter expert) — an overall assessment in the sidebar plus margin comments anchored to passages in the doc
-- **Model Selection**: Choose a model from Settings or the sidebar. All requests go through OpenRouter: Claude (Fable 5.2, Opus/Sonnet/Haiku 5.5), GPT-6.2, Gemini 4 (Neon, Carbon, Argon, Hydrogen), Grok, DeepSeek and Kimi are listed, and any other OpenRouter model ID can be entered as a custom model
+- **Model Selection**: The sidebar and Settings automatically pick up new models from OpenRouter. Choose a specific version or follow a family with **Latest**.
 - **Native Suggested Edits**: Claude's edits appear as real Google Docs suggestions (strikethrough + suggested text), exactly like a human collaborator in Suggesting mode — accept or reject them in the doc or from the sidebar. Requires the [Docs API Developer Preview](https://developers.google.com/workspace/preview); falls back to inline highlighting plus explanatory comments otherwise (the sidebar tells you which mode was used).
 - **Comments**: Explains each suggested edit as a reply inside the suggestion's own thread (same margin card as the change, via the preview `AddCommentReplyRequest` with `suggestionId`); falls back to a comment anchored to the passage, then to Drive API quoted comments
 - **Clear AI Attribution**: Suggestions and comments are authored by your Google account (that's how OAuth works), so every comment is prefixed with the AI that wrote it (e.g. "🤖 Claude (AI)") to make its origin unmistakable to collaborators
@@ -36,6 +36,8 @@ google-docs-claude-editor/
 ├── lib/
 │   ├── google-api.js          # Google Docs/Drive API wrapper
 │   ├── claude-api.js          # Claude API wrapper (via OpenRouter)
+│   ├── model-catalog.js       # Fetch and filter OpenRouter chat models
+│   ├── model-picker.js        # Shared sidebar and Settings menu
 │   ├── document-parser.js     # Parses Google Docs JSON to text
 │   └── chat-manager.js        # Manages conversation history
 └── icons/
@@ -148,7 +150,13 @@ while a reply is being generated, check again to review the latest response.
 
 ### Choosing a Model
 
-Use the **Model** dropdown in the sidebar (or the Model section in Settings) to switch models. The choice applies to edits, reviews, and chat. To use a model that isn't listed, pick **Custom OpenRouter model…** in Settings and paste its ID from [openrouter.ai/models](https://openrouter.ai/models).
+Use **Model** in the sidebar to switch immediately, or choose a model in Settings and click **Save Settings**. The choice applies to edits, reviews, comment replies, and chat.
+
+- Choose a version such as **Claude Opus 5.6** to keep using that model. Refreshing the list preserves your selection.
+- Choose **Claude Opus Latest** or another **Latest** entry to let [OpenRouter follow new versions](https://openrouter.ai/docs/guides/features/latest-resolution) in that family. Settings shows the current catalog target. Account restrictions can affect which version serves a request, and prices can change.
+- Choose **Custom OpenRouter model…** in Settings to search the wider text chat catalog or paste an ID from [OpenRouter](https://openrouter.ai/models).
+
+Opening the sidebar or Settings checks for a new catalog if the last update was at least six hours ago. Both check again while open. Click **Refresh models** in Settings to check immediately. The lookup sends no API key or document text. If OpenRouter is unavailable, the menus use the last saved catalog or the built-in choices.
 
 Comments are signed with the model family that wrote them (e.g. "🤖 Claude (AI)", "🤖 GPT (AI)"), so collaborators can tell which AI left each one.
 

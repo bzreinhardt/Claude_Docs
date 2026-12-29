@@ -1,8 +1,7 @@
 // Options Page Controller
 
-import { AVAILABLE_MODELS, resolveModel } from '../lib/claude-api.js';
-
-const CUSTOM_MODEL = '__custom__';
+import { resolveModel } from '../lib/claude-api.js';
+import { ModelPicker } from '../lib/model-picker.js';
 
 class OptionsController {
   constructor() {
@@ -20,10 +19,11 @@ class OptionsController {
 
   bindElements() {
     this.apiKeyInput = document.getElementById('api-key-input');
-    this.modelSelect = document.getElementById('model-select');
-    this.customModelGroup = document.getElementById('custom-model-group');
-    this.customModelInput = document.getElementById('custom-model-input');
-    this.populateModels();
+    this.modelPicker = new ModelPicker(document.getElementById('model-select'), {
+      customInput: document.getElementById('custom-model-input'),
+      refreshButton: document.getElementById('refresh-models'),
+      status: document.getElementById('catalog-status')
+    });
     this.toggleVisibilityBtn = document.getElementById('toggle-visibility');
     this.saveBtn = document.getElementById('save-btn');
     this.statusMessage = document.getElementById('status-message');
@@ -51,7 +51,6 @@ class OptionsController {
 
   bindEvents() {
     this.toggleVisibilityBtn.addEventListener('click', () => this.toggleApiKeyVisibility());
-    this.modelSelect.addEventListener('change', () => this.updateCustomModelVisibility());
     this.saveBtn.addEventListener('click', () => this.saveSettings());
     this.googleAuthBtn.addEventListener('click', () => this.authenticateGoogle());
     this.googleDisconnectBtn.addEventListener('click', () => this.disconnectGoogle());
@@ -64,33 +63,6 @@ class OptionsController {
     this.saveProfileBtn.addEventListener('click', () => this.saveProfile());
     this.cancelProfileBtn.addEventListener('click', () => this.cancelEditingProfile());
     this.resetStyleBtn.addEventListener('click', () => this.resetStyleData());
-  }
-
-  populateModels() {
-    const groups = new Map();
-    AVAILABLE_MODELS.forEach(model => {
-      if (!groups.has(model.group)) {
-        const optgroup = document.createElement('optgroup');
-        optgroup.label = model.group;
-        groups.set(model.group, optgroup);
-        this.modelSelect.appendChild(optgroup);
-      }
-      const option = document.createElement('option');
-      option.value = model.id;
-      option.textContent = `${model.label} — ${model.description}`;
-      groups.get(model.group).appendChild(option);
-    });
-
-    const custom = document.createElement('option');
-    custom.value = CUSTOM_MODEL;
-    custom.textContent = 'Custom OpenRouter model…';
-    this.modelSelect.appendChild(custom);
-  }
-
-  updateCustomModelVisibility() {
-    const isCustom = this.modelSelect.value === CUSTOM_MODEL;
-    this.customModelGroup.classList.toggle('hidden', !isCustom);
-    if (isCustom) this.customModelInput.focus();
   }
 
   toggleApiKeyVisibility() {
@@ -113,15 +85,7 @@ class OptionsController {
         this.apiKeyInput.value = settings.openrouterApiKey;
       }
 
-      // Model
-      const model = resolveModel(settings.claudeModel);
-      if (AVAILABLE_MODELS.some(m => m.id === model)) {
-        this.modelSelect.value = model;
-      } else {
-        this.modelSelect.value = CUSTOM_MODEL;
-        this.customModelInput.value = model;
-      }
-      this.updateCustomModelVisibility();
+      this.modelPicker.value = settings.claudeModel;
 
       // Editing Style
       const style = settings.editingStyle || 'balanced';
@@ -149,14 +113,10 @@ class OptionsController {
         return;
       }
 
-      // Get selected model
-      let claudeModel = this.modelSelect.value;
-      if (claudeModel === CUSTOM_MODEL) {
-        claudeModel = this.customModelInput.value.trim();
-        if (resolveModel(claudeModel) !== claudeModel) {
-          this.showStatus('Custom model should be an OpenRouter ID like vendor/model-name', 'error');
-          return;
-        }
+      const claudeModel = this.modelPicker.value;
+      if (resolveModel(claudeModel) !== claudeModel) {
+        this.showStatus('Custom model should be an OpenRouter ID like vendor/model-name', 'error');
+        return;
       }
 
       // Get editing style

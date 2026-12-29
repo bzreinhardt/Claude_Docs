@@ -28,16 +28,22 @@
       </section>
 
       <section class="settings-section">
-        <h2>Model</h2>
+        <h2><label for="model-select">Model</label></h2>
         <p class="description">
-          Choose which model powers suggestions, reviews, and chat. You can also switch models from the sidebar.
-          Any model on <a href="https://openrouter.ai/models" target="_blank">openrouter.ai/models</a> works — pick "Custom" and paste its ID.
+          Choose a version or pick <strong>Latest</strong> to follow new releases in a model family.
+          Pricing can change. Choose <strong>Custom</strong> to search the
+          <a href="https://openrouter.ai/models" target="_blank">OpenRouter catalog</a> or paste a model ID.
         </p>
         <div class="input-group">
           <select id="model-select"></select>
         </div>
         <div class="input-group hidden" id="custom-model-group">
-          <input type="text" id="custom-model-input" placeholder="vendor/model-name, e.g. mistralai/mistral-large-4-0">
+          <input type="text" id="custom-model-input" list="catalog-models" aria-label="Custom OpenRouter model" placeholder="Search by name or enter vendor/model-name" autocomplete="off">
+          <datalist id="catalog-models"></datalist>
+        </div>
+        <div class="catalog-update">
+          <span id="catalog-status" role="status"></span>
+          <button type="button" id="refresh-models" class="secondary-btn">Refresh models</button>
         </div>
       </section>
 

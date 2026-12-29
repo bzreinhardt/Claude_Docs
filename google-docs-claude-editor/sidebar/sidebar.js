@@ -1,7 +1,7 @@
 // Sidebar UI Controller
 import { conversationKey } from '../lib/chat-manager.js';
-
-import { AVAILABLE_MODELS, REVIEWER_PERSONAS, resolveModel } from '../lib/claude-api.js';
+import { REVIEWER_PERSONAS } from '../lib/claude-api.js';
+import { ModelPicker } from '../lib/model-picker.js';
 
 class SidebarController {
   constructor() {
@@ -79,6 +79,7 @@ class SidebarController {
 
     // Model and persona selectors
     this.modelSelect = document.getElementById('model-select');
+    this.modelPicker = new ModelPicker(this.modelSelect);
     this.personaSelect = document.getElementById('persona-select');
 
     // Review elements
@@ -102,26 +103,6 @@ class SidebarController {
     this.commentThreads = document.getElementById('comment-threads');
     this.replyAllBtn = document.getElementById('reply-all-btn');
 
-    this.populateSelectors();
-  }
-
-  populateSelectors() {
-    // Model options, grouped by provider
-    const groups = new Map();
-    AVAILABLE_MODELS.forEach(model => {
-      if (!groups.has(model.group)) {
-        const optgroup = document.createElement('optgroup');
-        optgroup.label = model.group;
-        groups.set(model.group, optgroup);
-        this.modelSelect.appendChild(optgroup);
-      }
-      const option = document.createElement('option');
-      option.value = model.id;
-      option.textContent = model.label;
-      option.title = model.description;
-      groups.get(model.group).appendChild(option);
-    });
-
     // Persona options
     Object.entries(REVIEWER_PERSONAS).forEach(([key, persona]) => {
       const option = document.createElement('option');
@@ -133,26 +114,7 @@ class SidebarController {
 
   async loadModelSelection() {
     const { claudeModel } = await chrome.storage.sync.get('claudeModel');
-    this.setModelSelection(claudeModel);
-  }
-
-  /**
-   * Select a model, adding an entry for it first if it's a custom OpenRouter
-   * ID set on the options page
-   */
-  setModelSelection(model) {
-    const id = resolveModel(model);
-    if (!AVAILABLE_MODELS.some(m => m.id === id)) {
-      let custom = this.modelSelect.querySelector('option[data-custom]');
-      if (!custom) {
-        custom = document.createElement('option');
-        custom.dataset.custom = 'true';
-        this.modelSelect.appendChild(custom);
-      }
-      custom.value = id;
-      custom.textContent = `Custom: ${id}`;
-    }
-    this.modelSelect.value = id;
+    this.modelPicker.value = claudeModel;
   }
 
   bindEvents() {
@@ -191,16 +153,12 @@ class SidebarController {
       chrome.storage.sync.set({ claudeModel: this.modelSelect.value });
     });
 
-    // Keep the model select in sync if it changes from the options page
+    // Another window may have continued or cleared this chat.
     chrome.storage.onChanged.addListener((changes, namespace) => {
-      // Another window may have continued or cleared this chat.
       if (namespace === 'local' && this.currentDocId && !this.sendBtn.disabled) {
         const key = conversationKey(this.currentDocId, this.currentTabId);
         const change = changes[`chat:${key}`];
         if (change) this.renderHistory(change.newValue || []);
-      }
-      if (namespace === 'sync' && changes.claudeModel) {
-        this.setModelSelection(changes.claudeModel.newValue);
       }
     });
 

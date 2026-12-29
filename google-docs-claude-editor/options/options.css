@@ -69,11 +69,28 @@ header h1 {
 
 .input-group select {
   flex: 1;
+  min-width: 0;
   padding: 12px 16px;
   font-size: 14px;
   border: 1px solid #ddd;
   border-radius: 8px;
   background: #fff;
+}
+
+.catalog-update {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: #666;
+}
+
+.catalog-update .secondary-btn {
+  padding: 6px 10px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .input-group select:focus {
