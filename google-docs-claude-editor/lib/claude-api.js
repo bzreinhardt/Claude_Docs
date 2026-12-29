@@ -1,30 +1,52 @@
 // Claude API wrapper, routed through OpenRouter
 
-const OPENROUTER_API_BASE = 'https://openrouter.ai/api/v1';
+export const OPENROUTER_API_BASE = 'https://openrouter.ai/api/v1';
 
-export const DEFAULT_MODEL = 'anthropic/claude-opus-5.5';
+export const DEFAULT_MODEL = 'anthropic/claude-opus-5.6';
 
 const REASONING_HEADROOM = 16000;
 
-// Models offered in the settings/sidebar pickers (OpenRouter model IDs).
-// `attribution` is the name shown on comments the extension posts.
+export const MODEL_PROVIDERS = new Map([
+  ['anthropic', 'Anthropic'], ['openai', 'OpenAI'], ['google', 'Google'],
+  ['x-ai', 'xAI'], ['deepseek', 'DeepSeek'], ['moonshotai', 'Moonshot AI']
+]);
+
+// Available immediately on first run, even when OpenRouter is unreachable.
 export const AVAILABLE_MODELS = [
-  { id: 'anthropic/claude-fable-5.2', label: 'Claude Fable 5.2', group: 'Anthropic', attribution: 'Claude', description: 'Most capable Claude — slowest and priciest' },
-  { id: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5', group: 'Anthropic', attribution: 'Claude', description: 'Best feedback quality for the price' },
-  { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5', group: 'Anthropic', attribution: 'Claude', description: 'Fast and smart — great balance' },
-  { id: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5', group: 'Anthropic', attribution: 'Claude', description: 'Fastest and cheapest Claude' },
-  { id: 'openai/gpt-6.2-astra', label: 'GPT-6.2 Astra', group: 'OpenAI', attribution: 'GPT', description: "OpenAI's flagship model" },
-  { id: 'openai/gpt-6.2-sol', label: 'GPT-6.2 Sol', group: 'OpenAI', attribution: 'GPT', description: "OpenAI's versatile mid-tier model" },
-  { id: 'openai/gpt-6-luna', label: 'GPT-6 Luna', group: 'OpenAI', attribution: 'GPT', description: "OpenAI's fast, cheap model" },
-  { id: 'google/gemini-4-neon', label: 'Gemini 4 Neon', group: 'Google', attribution: 'Gemini', description: "Google's newest — fast, mid-priced Gemini 4" },
-  { id: 'google/gemini-4-carbon', label: 'Gemini 4 Carbon', group: 'Google', attribution: 'Gemini', description: 'Frontier Gemini 4 for complex reasoning' },
-  { id: 'google/gemini-4-argon', label: 'Gemini 4 Argon', group: 'Google', attribution: 'Gemini', description: "Google's flagship reasoning model" },
-  { id: 'google/gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', group: 'Google', attribution: 'Gemini', description: 'Fast and inexpensive Gemini 4' },
-  { id: 'x-ai/grok-4.7', label: 'Grok 4.7', group: 'xAI', attribution: 'Grok', description: "xAI's flagship model" },
-  { id: 'deepseek/deepseek-v4-pro', label: 'DeepSeek V4 Pro', group: 'Open-weight', attribution: 'DeepSeek', description: 'Large open-weight model, very cheap' },
-  { id: 'deepseek/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', group: 'Open-weight', attribution: 'DeepSeek', description: 'Fast open-weight model, cheapest option' },
-  { id: 'moonshotai/kimi-k3.1-pro', label: 'Kimi K3.1 Pro', group: 'Open-weight', attribution: 'Kimi', description: "Moonshot's open-weight reasoning model" }
-];
+  ['anthropic/claude-opus-5.6', 'Claude Opus 5.6'],
+  ['anthropic/claude-sonnet-5.6', 'Claude Sonnet 5.6'],
+  ['anthropic/claude-fable-5.2', 'Claude Fable 5.2'],
+  ['anthropic/claude-haiku-5.5', 'Claude Haiku 5.5'],
+  ['anthropic/claude-opus-5.5', 'Claude Opus 5.5'],
+  ['anthropic/claude-sonnet-5.5', 'Claude Sonnet 5.5'],
+  ['~anthropic/claude-opus-latest', 'Claude Opus Latest'],
+  ['~anthropic/claude-sonnet-latest', 'Claude Sonnet Latest'],
+  ['openai/gpt-6.3-astra', 'GPT-6.3 Astra'],
+  ['openai/gpt-6.2-astra', 'GPT-6.2 Astra'],
+  ['openai/gpt-6.2-sol', 'GPT-6.2 Sol'],
+  ['openai/gpt-6-luna', 'GPT-6 Luna'],
+  ['~openai/gpt-astra-latest', 'GPT Astra Latest'],
+  ['google/gemini-helium', 'Gemini Helium'],
+  ['google/gemini-4-neon', 'Gemini 4 Neon'],
+  ['google/gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
+  ['google/gemini-4-carbon', 'Gemini 4 Carbon'],
+  ['google/gemini-4-argon', 'Gemini 4 Argon'],
+  ['~google/gemini-pro-latest', 'Gemini Pro Latest'],
+  ['x-ai/grok-4.7', 'Grok 4.7'],
+  ['deepseek/deepseek-v4.1-flash-1214', 'DeepSeek V4.1 Flash 1214'],
+  ['deepseek/deepseek-v4-pro-0813', 'DeepSeek V4 Pro 0813'],
+  ['deepseek/deepseek-v4-pro', 'DeepSeek V4 Pro'],
+  ['deepseek/deepseek-v4.1-flash', 'DeepSeek V4.1 Flash'],
+  ['moonshotai/kimi-k3.2-flash', 'Kimi K3.2 Flash'],
+  ['moonshotai/kimi-k3.1-pro', 'Kimi K3.1 Pro']
+].map(([id, label]) => ({
+  id, label, group: MODEL_PROVIDERS.get(modelProvider(id)),
+  description: id.startsWith('~') ? 'Tracks new releases' : id
+}));
+
+export function modelProvider(id) {
+  return id.replace(/^~/, '').split('/')[0];
+}
 
 /**
  * Map a stored model ID to one we can use. Any OpenRouter ID ("vendor/model")
@@ -32,7 +54,7 @@ export const AVAILABLE_MODELS = [
  * switch to OpenRouter) falls back to the default.
  */
 export function resolveModel(model) {
-  return typeof model === 'string' && /^[\w.-]+\/[\w.:-]+$/.test(model.trim()) ? model.trim() : DEFAULT_MODEL;
+  return typeof model === 'string' && /^~?[\w.-]+\/[\w.:-]+$/.test(model.trim()) ? model.trim() : DEFAULT_MODEL;
 }
 
 /**
@@ -46,8 +68,15 @@ export function getModelLabel(model) {
  * Name to sign posted comments with, so collaborators can see which AI wrote them
  */
 export function getAttributionName(model) {
-  const id = resolveModel(model);
-  return AVAILABLE_MODELS.find(m => m.id === id)?.attribution || id.split('/')[1];
+  const id = resolveModel(model).replace(/^~/, '');
+  const families = {
+    'anthropic/claude': 'Claude', 'openai/gpt': 'GPT', 'google/gemini': 'Gemini',
+    'x-ai/grok': 'Grok', 'deepseek/deepseek': 'DeepSeek', 'moonshotai/kimi': 'Kimi'
+  };
+  for (const [prefix, name] of Object.entries(families)) {
+    if (id.startsWith(prefix)) return name;
+  }
+  return id.split('/')[1];
 }
 
 // Reviewer personas for human-like document reviews
@@ -434,7 +463,7 @@ Analyze the document and return your suggestions as JSON.`;
       // Most non-Anthropic models on OpenRouter reason before answering, and
       // reasoning tokens count against max_tokens — leave room so the answer
       // itself isn't cut off. Only tokens actually generated are billed.
-      max_tokens: modelId.startsWith('anthropic/') ? max_tokens : max_tokens + REASONING_HEADROOM,
+      max_tokens: modelProvider(modelId) === 'anthropic' ? max_tokens : max_tokens + REASONING_HEADROOM,
       messages: [
         ...(system ? [{ role: 'system', content: system }] : []),
         ...messages
