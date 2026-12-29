@@ -2,6 +2,7 @@
 import { conversationKey } from '../lib/chat-manager.js';
 import { REVIEWER_PERSONAS } from '../lib/claude-api.js';
 import { ModelPicker } from '../lib/model-picker.js';
+import { AttachmentPanel } from './attachments.js';
 
 class SidebarController {
   constructor() {
@@ -36,6 +37,7 @@ class SidebarController {
     // Elements
     this.docStatus = document.getElementById('doc-status');
     this.docTitle = document.querySelector('.doc-title');
+    this.attachments = new AttachmentPanel();
     this.getSuggestionsBtn = document.getElementById('get-suggestions-btn');
     this.progressSection = document.getElementById('progress-section');
     this.progressFill = document.querySelector('.progress-fill');
@@ -224,19 +226,17 @@ class SidebarController {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (check !== this.tabCheck) return;
 
-      if (!tab?.url || !tab.url.includes('docs.google.com/document')) {
-        this.showView('notDocs');
-        return;
-      }
-
       // Extract document ID from URL
-      const match = tab.url.match(/\/document\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/);
+      const match = tab?.url?.match(/^https:\/\/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/);
       if (!match) {
+        document.getElementById('paid-retry').close('cancel');
+        this.attachments.setDocument(null);
         this.showView('notDocs');
         return;
       }
 
       const newDocId = match[1];
+      this.attachments.setDocument(newDocId);
 
       // Extract tab ID from URL query parameter (e.g., ?tab=t.0)
       const url = new URL(tab.url);
@@ -310,11 +310,13 @@ class SidebarController {
 
   async requestModel(message) {
     const version = this.documentVersion;
+    const { attachmentVersion, count } = this.attachments.snapshot(message.docId);
     const requestId = crypto.randomUUID();
     const model = this.modelPicker.value;
     const billingMode = this.modelPicker.billing.value;
     const dialog = document.getElementById('paid-retry');
     const stillCurrent = () => version === this.documentVersion &&
+      this.attachments.isCurrent(message.docId, attachmentVersion) &&
       model === this.modelPicker.value && this.modelPicker.billing.value === 'preferred';
     // Only the window that started this particular action may authorize it.
     const approve = (event, sender, respond) => {
@@ -327,8 +329,9 @@ class SidebarController {
         getReview: 'review', getSuggestions: 'edit request',
         replyToCommentThread: 'comment reply', sendChatMessage: 'chat message'
       }[message.type];
+      const attached = count ? `, including ${count} attachment${count > 1 ? 's' : ''},` : '';
       document.getElementById('paid-retry-detail').textContent =
-        `Send this ${action} and its document context to ${this.modelSelect.selectedOptions[0].textContent} through OpenRouter? This uses paid credits for one request.`;
+        `Send this ${action} and its document context${attached} to ${this.modelSelect.selectedOptions[0].textContent} through OpenRouter? This uses paid credits for one request.`;
       dialog.returnValue = 'cancel';
       const timer = setTimeout(() => dialog.close('cancel'), 25000);
       dialog.addEventListener('close', () => {
@@ -340,7 +343,7 @@ class SidebarController {
     };
     if (billingMode === 'preferred') chrome.runtime.onMessage.addListener(approve);
     try {
-      return await chrome.runtime.sendMessage({ ...message, requestId, model, billingMode });
+      return await chrome.runtime.sendMessage({ ...message, requestId, model, billingMode, attachmentVersion });
     } finally {
       if (billingMode === 'preferred') chrome.runtime.onMessage.removeListener(approve);
     }

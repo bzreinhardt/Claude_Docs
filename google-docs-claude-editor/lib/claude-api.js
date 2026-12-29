@@ -1,5 +1,6 @@
 // Shared editing prompts for subscription clients and OpenRouter.
 import { trySubscription } from './billing.js';
+import { withAttachments } from './attachments.js';
 
 export const OPENROUTER_API_BASE = 'https://openrouter.ai/api/v1';
 
@@ -105,10 +106,11 @@ export const REVIEWER_PERSONAS = {
 };
 
 export class ClaudeAPI {
-  constructor(apiKey, model = DEFAULT_MODEL, billing = {}) {
+  constructor(apiKey, model = DEFAULT_MODEL, billing = {}, attachments = []) {
     this.apiKey = apiKey;
     this.model = resolveModel(model);
     this.billing = billing;
+    this.attachments = attachments;
   }
 
   /**
@@ -454,7 +456,7 @@ Analyze the document and return your suggestions as JSON.`;
    * callers don't need to know about OpenRouter's chat-completions format.
    */
   async createMessage(params) {
-    const { model, max_tokens, system, messages } = params;
+    const { model, max_tokens, system, messages } = withAttachments(params, this.attachments);
     const modelId = model || this.model;
     const subscription = await trySubscription({ model: modelId, system, messages }, this.billing);
     if (subscription) return subscription;

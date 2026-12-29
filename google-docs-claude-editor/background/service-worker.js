@@ -4,6 +4,7 @@
 import { GoogleDocsAPI } from '../lib/google-api.js';
 import { ClaudeAPI, getAttributionName, resolveModel } from '../lib/claude-api.js';
 import { billingMode } from '../lib/billing.js';
+import { attachmentKey, selectedAttachments } from '../lib/attachments.js';
 import { CATALOG_KEY } from '../lib/model-catalog.js';
 import { DocumentParser } from '../lib/document-parser.js';
 import { ChatManager, conversationKey } from '../lib/chat-manager.js';
@@ -130,9 +131,12 @@ async function initClaudeApi(request = {}) {
   const { openrouterApiKey, claudeModel } = await chrome.storage.sync.get(['openrouterApiKey', 'claudeModel']);
   const model = resolveModel(claudeModel);
   const keys = ['billingMode', 'fableIncluded'];
+  const fileKey = attachmentKey(request.docId);
+  if (request.attachmentVersion !== undefined) keys.push(fileKey);
   if (model.startsWith('~')) keys.push(CATALOG_KEY);
   const local = await chrome.storage.local.get(keys);
   const mode = billingMode(local.billingMode);
+  const files = selectedAttachments(local[fileKey], request.attachmentVersion);
   if (request.billingMode && (request.billingMode !== mode || request.model !== model)) {
     throw new Error('The model or billing choice changed. Please try again.');
   }
@@ -146,14 +150,15 @@ async function initClaudeApi(request = {}) {
       type: 'confirmOpenRouter', requestId: request.requestId, model
     }).catch(() => null);
     if (reply?.approved !== true) return false;
-    const current = await chrome.storage.local.get('billingMode');
+    const current = await chrome.storage.local.get(['billingMode', fileKey]);
+    selectedAttachments(current[fileKey], request.attachmentVersion);
     const saved = await chrome.storage.sync.get(['openrouterApiKey', 'claudeModel']);
     return current.billingMode === mode && resolveModel(saved.claudeModel) === model &&
       saved.openrouterApiKey === openrouterApiKey;
   } : null;
   return new ClaudeAPI(openrouterApiKey, model, {
     mode, fableIncluded: local.fableIncluded, catalog: local[CATALOG_KEY], approveRetry
-  });
+  }, files);
 }
 
 /**

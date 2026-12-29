@@ -38,7 +38,7 @@ export function inSubscriptionMenu(model, gemini) {
 }
 
 // A native port keeps the MV3 worker alive while the CLI processes a long document.
-// Only the model, conversation and editing brief go to the companion.
+// File extraction is a separate local operation from model generation.
 export function callCompanion(request) {
   const unavailable = 'Cannot reach the Docs Editor companion. Check the installation in Settings.';
   return new Promise((resolve, reject) => {

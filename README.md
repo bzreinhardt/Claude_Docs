@@ -12,6 +12,7 @@ A Chrome and Brave extension for editing, reviewing, and discussing Google Docs 
 - **Clear AI Attribution**: Suggestions and comments are authored by your Google account (that's how OAuth works), so every comment is prefixed with the AI that wrote it (e.g. "🤖 Claude (AI)") to make its origin unmistakable to collaborators
 - **High-Level Feedback**: Alongside concrete edits, the edit pass posts an overall assessment as a comment at the top of the doc, plus passage-anchored feedback comments (structure, argument, flow) that don't propose a specific text change
 - **Chat Interface**: Discuss suggestions or ask questions about your document
+- **Attachments**: Give the model instructions, examples or other material from files and Google Docs. Each Doc has its own set.
 - **Selection Support**: Select text and ask about specific passages, always with the whole document as context
 - **Comment Threads**: Ask the AI to answer a reply in a margin thread you or the AI started
 - **Multi-Tab Support**: Works with Google Docs' tab feature (multiple tabs within a single document)
@@ -28,6 +29,7 @@ google-docs-claude-editor/
 ├── sidebar/
 │   ├── sidebar.html           # Main UI panel
 │   ├── sidebar.js             # Sidebar controller
+│   ├── attachments.js         # Per-Doc file picker, notes and previews
 │   └── sidebar.css            # Styles
 ├── popup/
 │   ├── popup.html/js/css      # Extension popup (minimal)
@@ -37,6 +39,7 @@ google-docs-claude-editor/
 │   ├── google-api.js          # Google Docs/Drive API wrapper
 │   ├── claude-api.js          # Editing prompts and OpenRouter requests
 │   ├── billing.js             # Subscription routing and paid retry checks
+│   ├── attachments.js         # Text import, local storage and model context
 │   ├── model-catalog.js       # Fetch and filter OpenRouter chat models
 │   ├── model-picker.js        # Shared sidebar and Settings menu
 │   ├── document-parser.js     # Parses Google Docs JSON to text
@@ -94,7 +97,7 @@ google-docs-claude-editor/
 
 ### Step 4: Choose how to pay for model requests
 
-**Subscription only** is the default, including when upgrading with a saved OpenRouter key. The companion runs on macOS with Python 3 and uses the official command-line clients. Install and sign in to the ones you want to use.
+**Subscription only** is the default, including when upgrading with a saved OpenRouter key. The companion runs on macOS with Python 3 and Apple's Command Line Tools. The installer compiles a small PDFKit text reader with `swiftc`. Install and sign in to the official clients you want to use.
 
 | Model | Client | Sign-in |
 | --- | --- | --- |
@@ -114,7 +117,7 @@ Use **Billing** in the sidebar for an immediate change on this machine. In Setti
 
 - **Subscription only** stops on a reported limit, missing login or unavailable model. No document request goes to OpenRouter.
 - **Subscription preferred** asks before sending one request and its document context to OpenRouter after a reported limit. Canceling or waiting 25 seconds stops the request. Background style learning never triggers a paid retry.
-- **OpenRouter (paid)** sends every model request to OpenRouter, including style learning. You can skip the companion for this mode. Both paid options require a key in Settings to use OpenRouter.
+- **OpenRouter (paid)** sends every model request to OpenRouter, including style learning. The companion is optional in this mode unless you want to attach PDF or Word files. Both paid options require a key in Settings to use OpenRouter.
 
 **Provider charges** can still apply if the provider allows automatic extra usage. Disable paid overages in ChatGPT and Claude if you want a hard spending limit. The companion disables Google AI credit overages for its Gemini requests. For [Claude Fable on Team](https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan), confirm a Premium seat in Settings before using Fable. A Standard seat uses paid credits from the first request. Leave the box unchecked and use Opus or Sonnet if unsure. Clear it if your seat changes.
 
@@ -128,6 +131,17 @@ Use **Billing** in the sidebar for an immediate change on this machine. In Setti
 4. Complete the Google OAuth flow to grant document access
 
 ## Usage
+
+### Attaching files and Google Docs
+
+Click the paperclip beside the document title or drop files into the sidebar. Add a note to any file if you want to explain how to use it. Click **Preview** to check the extracted text, then **Save**. The paperclip shows how many files are enabled. Reopen it to uncheck, refresh or remove files and save your changes.
+
+For example, attach the application guidelines and a successful proposal. Ask “Which requirements does this draft miss? Compare its level of detail to the example.” The model infers the purpose of each attachment from the request, the material and any notes.
+
+- **Files** — UTF-8 text and Markdown open directly. PDF, DOCX and DOC use the updated Mac companion in step 4. Files can be up to 5 MB each. Checked files can total up to 100,000 characters. Uncheck files or use excerpts for smaller model context windows.
+- **Google Docs** — Paste a link and click **Add Doc**. The Google account connected to the extension must be able to read it. A link with `?tab=` imports that tab. A link without a tab imports the body text of all tabs, including nested tabs. Use **Refresh** and **Save** to update this local copy.
+- **Text only** — Images, layout and scans are not included. Use OCR on scanned documents first. Check the preview for columns, tables and PDFs with a mix of text and scans.
+- **Scope** — Saved text is local to this browser profile and shared across tabs of the current Doc. Checked filenames, notes and text go to the selected model with every chat, edit, review and comment reply, including any paid retry you approve. Importing a file makes no model request. Attachments do not go into global writing samples or style learning. Removing one stops future inclusion. Previous answers may still mention it in chat history or posted comments.
 
 ### Getting Suggestions
 
