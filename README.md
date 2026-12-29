@@ -108,7 +108,7 @@ The companion finds clients in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/
 /usr/bin/python3 -B companion/install.py YOUR_EXTENSION_ID --browser brave
 ```
 
-Reload the extension and click **Settings → Check connections**. The check reports sign-ins and available Gemini models without reading a Doc. Re-run the installer after updating the companion. It copies the host to `~/Library/Application Support/Docs Editor/<extension ID>` and registers it in the browser's `NativeMessagingHosts` directory for that ID only. The browser starts a process per request. No server listens on a port.
+Reload the extension and click **Settings → Check connections**. The check reports sign-ins and available Gemini models without reading a Doc. Re-run the installer after updating the companion. It copies the host to `~/Library/Application Support/Docs Editor/<extension ID>` and registers it for that ID only. [Brave on macOS](https://github.com/brave/brave-core/blob/master/app/brave_main_delegate.cc) and Chrome both read registrations from `~/Library/Application Support/Google/Chrome/NativeMessagingHosts`. The browser starts a process per request. No server listens on a port.
 
 Use **Billing** in the sidebar for an immediate change on this machine. In Settings, click **Save Settings**. The model and any configured OpenRouter key use browser sync storage. The billing choice and seat confirmation stay local.
 

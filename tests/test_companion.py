@@ -17,6 +17,8 @@ class CompanionTests(unittest.TestCase):
         extension = "b" * 32
         with tempfile.TemporaryDirectory() as tmp:
             manifest = install.install(extension, "brave", Path(tmp))
+            self.assertEqual(manifest.parent, Path(tmp) / "Google/Chrome/NativeMessagingHosts")
+            self.assertEqual(install.install(extension, "chrome", Path(tmp)), manifest)
             config = json.loads(manifest.read_text())
             self.assertEqual(config["allowed_origins"], ["chrome-extension://" + extension + "/"])
             self.assertEqual(install.install(extension, "brave", Path(tmp)), manifest)

@@ -9,7 +9,9 @@ import tempfile
 
 from host import HOST
 
-BROWSERS = {"brave": "BraveSoftware/Brave-Browser", "chrome": "Google/Chrome"}
+# Brave overrides DIR_USER_NATIVE_MESSAGING in brave-core/app/brave_main_delegate.cc
+# to use Chrome's directory on macOS, even when Chrome isn't installed.
+BROWSERS = {"brave": "Google/Chrome", "chrome": "Google/Chrome"}
 
 
 def write_file(path, data, mode):
