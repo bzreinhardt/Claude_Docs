@@ -7,52 +7,22 @@ export class DocumentParser {
     this.currentTabId = null;
   }
 
-  /**
-   * Get list of tabs from document
-   * @param {Object} document - The Google Docs document JSON
-   * @returns {Array} Array of tab info objects { tabId, title, index }
-   */
-  getTabs(document) {
-    if (!document.tabs || document.tabs.length === 0) {
-      // Legacy document without tabs support, return single default tab
-      return [{ tabId: null, title: 'Document', index: 0 }];
-    }
-
-    return document.tabs.map((tab, index) => ({
-      tabId: tab.tabProperties?.tabId || `t.${index}`,
-      title: tab.tabProperties?.title || `Tab ${index + 1}`,
-      index
-    }));
+  static flattenTabs(tabs = []) {
+    return tabs.flatMap(tab => [tab, ...DocumentParser.flattenTabs(tab.childTabs)]);
   }
 
-  /**
-   * Find a tab by its ID
-   * @param {Object} document - The Google Docs document JSON
-   * @param {string} tabId - The tab ID to find (e.g., "t.0")
-   * @returns {Object|null} The tab object or null if not found
-   */
+  getTabs(document) {
+    if (!document.tabs?.length) return [{ tabId: null, title: 'Document', index: 0 }];
+    return DocumentParser.flattenTabs(document.tabs).map((tab, index) => {
+      const { tabId, title } = tab.tabProperties || tab;
+      return { tabId, title: title || 'Tab ' + (index + 1), index };
+    });
+  }
+
   findTab(document, tabId) {
-    if (!document.tabs || document.tabs.length === 0) {
-      return null;
-    }
-
-    // Try to find the tab by its tabId
-    for (const tab of document.tabs) {
-      if (tab.tabProperties?.tabId === tabId) {
-        return tab;
-      }
-    }
-
-    // If tabId looks like "t.N", try to find by index
-    const indexMatch = tabId?.match(/^t\.(\d+)$/);
-    if (indexMatch) {
-      const index = parseInt(indexMatch[1], 10);
-      if (index >= 0 && index < document.tabs.length) {
-        return document.tabs[index];
-      }
-    }
-
-    return null;
+    if (!tabId) return document.tabs?.[0] || null;
+    return DocumentParser.flattenTabs(document.tabs)
+      .find(tab => (tab.tabProperties || tab).tabId === tabId) || null;
   }
 
   /**
@@ -73,21 +43,15 @@ export class DocumentParser {
     if (document.tabs && document.tabs.length > 0) {
       tabs = this.getTabs(document);
 
-      // Find the specific tab or use the first one
-      let targetTab = null;
-      if (tabId) {
-        targetTab = this.findTab(document, tabId);
+      const targetTab = this.findTab(document, tabId);
+      this.currentTabId = (targetTab?.tabProperties || targetTab)?.tabId;
+      if (!this.currentTabId) {
+        throw new Error('Could not find the requested Docs tab. Reopen that tab and try again.');
       }
-      if (!targetTab) {
-        // Default to first tab
-        targetTab = document.tabs[0];
-        this.currentTabId = targetTab.tabProperties?.tabId || 't.0';
-      }
-
-      // Get the body content from the tab's documentTab
       body = targetTab.documentTab?.body;
     } else {
-      // Legacy document structure (no tabs)
+      // Legacy documents have no tab metadata.
+      if (tabId && tabId !== 't.0') throw new Error('Could not verify the requested Docs tab.');
       body = document.body;
       this.currentTabId = null;
     }
@@ -155,7 +119,8 @@ export class DocumentParser {
    */
   processTextRun(textRun, startIndex, endIndex) {
     const content = textRun.content || '';
-    this.addText(content, startIndex);
+    const pending = textRun.suggestedInsertionIds?.length || textRun.suggestedDeletionIds?.length;
+    this.addText(content, pending ? null : startIndex, true);
   }
 
   /**
@@ -182,7 +147,7 @@ export class DocumentParser {
   /**
    * Add text to content and update position map
    */
-  addText(text, docIndex) {
+  addText(text, docIndex, textRun = false) {
     const textStart = this.textContent.length;
     this.textContent += text;
 
@@ -190,7 +155,8 @@ export class DocumentParser {
     for (let i = 0; i < text.length; i++) {
       this.positionMap.push({
         textIndex: textStart + i,
-        docIndex: docIndex + i,
+        // Layout markers and pending suggestions must never become edit targets.
+        docIndex: textRun && Number.isInteger(docIndex) ? docIndex + i : null,
         char: text[i]
       });
     }
@@ -201,43 +167,19 @@ export class DocumentParser {
    * Uses context to disambiguate multiple matches
    */
   findTextPosition(searchText, contextBefore = '', contextAfter = '') {
-    if (!searchText) return null;
-
-    // Build search pattern with context
-    const fullPattern = (contextBefore + searchText + contextAfter).toLowerCase();
-    const textLower = this.textContent.toLowerCase();
-
-    // Find all potential matches
-    const matches = [];
-    let pos = 0;
-    while ((pos = textLower.indexOf(searchText.toLowerCase(), pos)) !== -1) {
-      matches.push(pos);
-      pos++;
+    if (typeof searchText !== 'string' || !searchText.trim()) return null;
+    const text = this.textContent;
+    const first = text.indexOf(searchText);
+    if (first === -1) return null;
+    let start = first;
+    if (text.indexOf(searchText, first + 1) !== -1) {
+      if (!contextBefore && !contextAfter) return null;
+      const surrounding = (contextBefore || '') + searchText + (contextAfter || '');
+      const anchor = text.indexOf(surrounding);
+      if (anchor === -1 || text.indexOf(surrounding, anchor + 1) !== -1) return null;
+      start = anchor + (contextBefore || '').length;
     }
-
-    if (matches.length === 0) {
-      return null;
-    }
-
-    // If only one match, use it
-    if (matches.length === 1) {
-      return this.getDocumentRange(matches[0], matches[0] + searchText.length);
-    }
-
-    // Try to disambiguate using context
-    for (const matchPos of matches) {
-      const contextStart = Math.max(0, matchPos - contextBefore.length);
-      const contextEnd = matchPos + searchText.length + contextAfter.length;
-      const extractedContext = textLower.substring(contextStart, contextEnd);
-
-      if (extractedContext.includes(fullPattern)) {
-        return this.getDocumentRange(matchPos, matchPos + searchText.length);
-      }
-    }
-
-    // If no exact context match, use the first occurrence
-    console.warn(`Multiple matches found for "${searchText}", using first occurrence`);
-    return this.getDocumentRange(matches[0], matches[0] + searchText.length);
+    return this.getDocumentRange(start, start + searchText.length);
   }
 
   /**
@@ -251,8 +193,9 @@ export class DocumentParser {
     const startMapping = this.positionMap[textStart];
     const endMapping = this.positionMap[textEnd - 1];
 
-    if (!startMapping || !endMapping) {
-      return null;
+    if (!Number.isInteger(startMapping?.docIndex) || !endMapping || textStart >= textEnd) return null;
+    for (let i = textStart; i < textEnd; i++) {
+      if (this.positionMap[i]?.docIndex !== startMapping.docIndex + i - textStart) return null;
     }
 
     return {
@@ -307,174 +250,6 @@ export class DocumentParser {
       position,
       suggestion
     };
-  }
-
-  /**
-   * Find approximate position of text using context, even if the original text has changed.
-   * Returns the range of text between context_before and context_after.
-   */
-  findApproximatePosition(contextBefore, contextAfter) {
-    if (!contextBefore && !contextAfter) return null;
-
-    const textLower = this.textContent.toLowerCase();
-
-    // Strategy 1: Find context_before followed by context_after with some text between
-    if (contextBefore && contextAfter) {
-      const beforeLower = contextBefore.toLowerCase();
-      const afterLower = contextAfter.toLowerCase();
-      let searchPos = 0;
-
-      while (true) {
-        const beforeIdx = textLower.indexOf(beforeLower, searchPos);
-        if (beforeIdx === -1) break;
-
-        const contentStart = beforeIdx + contextBefore.length;
-        // Look for context_after within a reasonable range (up to 500 chars)
-        const searchEnd = Math.min(contentStart + 500, textLower.length);
-        const afterIdx = textLower.indexOf(afterLower, contentStart);
-
-        if (afterIdx !== -1 && afterIdx <= searchEnd) {
-          return this.getDocumentRange(contentStart, afterIdx);
-        }
-        searchPos = beforeIdx + 1;
-      }
-    }
-
-    // Strategy 2: Use just context_before to find the general area
-    if (contextBefore) {
-      const beforeLower = contextBefore.toLowerCase();
-      const beforeIdx = textLower.indexOf(beforeLower);
-      if (beforeIdx !== -1) {
-        const contentStart = beforeIdx + contextBefore.length;
-        // Return a range covering the next ~100 chars (rough area)
-        const contentEnd = Math.min(contentStart + 100, this.textContent.length);
-        return this.getDocumentRange(contentStart, contentEnd);
-      }
-    }
-
-    return null;
-  }
-
-  /**
-   * Find all text ranges in the document body that have a specific background highlight color.
-   * Scans the raw Google Docs JSON structure for matching textStyle.backgroundColor.
-   * @param {Object} body - The document body from the Google Docs API response
-   * @param {Object} highlightColor - The RGB color to match, e.g. { red: 1, green: 0.95, blue: 0.6 }
-   * @param {number} tolerance - Tolerance for color comparison (default 0.02)
-   * @returns {Array<{startIndex: number, endIndex: number, text: string}>}
-   */
-  static findHighlightedRanges(body, highlightColor, tolerance = 0.02) {
-    const ranges = [];
-    if (!body?.content) return ranges;
-
-    function colorsMatch(c1, c2) {
-      if (!c1 || !c2) return false;
-      return Math.abs((c1.red || 0) - (c2.red || 0)) < tolerance &&
-             Math.abs((c1.green || 0) - (c2.green || 0)) < tolerance &&
-             Math.abs((c1.blue || 0) - (c2.blue || 0)) < tolerance;
-    }
-
-    function scanElements(elements) {
-      if (!elements) return;
-      for (const element of elements) {
-        if (element.paragraph?.elements) {
-          for (const el of element.paragraph.elements) {
-            if (el.textRun) {
-              const bg = el.textRun.textStyle?.backgroundColor?.color?.rgbColor;
-              if (bg && colorsMatch(bg, highlightColor)) {
-                ranges.push({
-                  startIndex: el.startIndex,
-                  endIndex: el.endIndex,
-                  text: el.textRun.content || ''
-                });
-              }
-            }
-          }
-        } else if (element.table?.tableRows) {
-          for (const row of element.table.tableRows) {
-            if (!row.tableCells) continue;
-            for (const cell of row.tableCells) {
-              if (cell.content) scanElements(cell.content);
-            }
-          }
-        }
-      }
-    }
-
-    scanElements(body.content);
-
-    // Merge adjacent/overlapping ranges (highlights on consecutive runs)
-    ranges.sort((a, b) => a.startIndex - b.startIndex);
-    const merged = [];
-    for (const range of ranges) {
-      const last = merged[merged.length - 1];
-      if (last && range.startIndex <= last.endIndex) {
-        last.endIndex = Math.max(last.endIndex, range.endIndex);
-        last.text += range.text;
-      } else {
-        merged.push({ ...range });
-      }
-    }
-
-    return merged;
-  }
-
-  /**
-   * Find the highlighted range that best matches a suggestion, using context and original position.
-   * @param {Array} highlightedRanges - From findHighlightedRanges()
-   * @param {Object} suggestion - The suggestion with original_text, context_before, context_after, position
-   * @returns {Object|null} The best matching range { startIndex, endIndex } or null
-   */
-  findBestHighlightMatch(highlightedRanges, suggestion) {
-    if (!highlightedRanges || highlightedRanges.length === 0) return null;
-
-    // Strategy 1: If the original text exactly matches a highlighted range's text, use it
-    for (const range of highlightedRanges) {
-      if (range.text.trim() === suggestion.original_text?.trim()) {
-        return { startIndex: range.startIndex, endIndex: range.endIndex };
-      }
-    }
-
-    // Strategy 2: Find the highlighted range closest to where we expect it based on context
-    const approxPos = this.findApproximatePosition(
-      suggestion.context_before,
-      suggestion.context_after
-    );
-
-    if (approxPos) {
-      let bestRange = null;
-      let bestDist = Infinity;
-      for (const range of highlightedRanges) {
-        const dist = Math.abs(range.startIndex - approxPos.startIndex);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestRange = range;
-        }
-      }
-      // Only use if reasonably close (within 200 chars)
-      if (bestRange && bestDist < 200) {
-        return { startIndex: bestRange.startIndex, endIndex: bestRange.endIndex };
-      }
-    }
-
-    // Strategy 3: Use the original position to find the closest highlighted range
-    if (suggestion.position) {
-      let bestRange = null;
-      let bestDist = Infinity;
-      for (const range of highlightedRanges) {
-        const dist = Math.abs(range.startIndex - suggestion.position.startIndex);
-        if (dist < bestDist) {
-          bestDist = dist;
-          bestRange = range;
-        }
-      }
-      // Allow more drift since edits above may have shifted indices
-      if (bestRange && bestDist < 500) {
-        return { startIndex: bestRange.startIndex, endIndex: bestRange.endIndex };
-      }
-    }
-
-    return null;
   }
 
   /**

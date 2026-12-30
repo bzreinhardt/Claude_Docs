@@ -46,25 +46,6 @@ export class ChatManager {
     if (instructions !== undefined) conversation.instructions = instructions || '';
   }
 
-  /**
-   * Check if document text is cached for a conversation
-   */
-  hasDocumentText(docId) {
-    const conversation = this.conversations.get(docId);
-    return conversation && conversation.documentText && conversation.documentText.trim().length > 0;
-  }
-
-  /**
-   * Check whether cached document text is old enough to be worth refetching.
-   * The doc is a live document the user is editing, so stale text makes
-   * selection lookups fail and answers drift from what's on screen.
-   */
-  isDocumentTextStale(docId, maxAgeMs = 30000) {
-    const conversation = this.conversations.get(docId);
-    if (!conversation || !conversation.documentFetchedAt) return true;
-    return Date.now() - conversation.documentFetchedAt > maxAgeMs;
-  }
-
   // A second sidebar can open or clear the conversation mid-request. Order
   // operations per tab so a late answer cannot restore a cleared exchange.
   async inOrder(key, operation) {
@@ -229,7 +210,7 @@ Answer about that passage, but read it in the context of the whole document: wha
     } else if (selection) {
       section += `
 
-The user's question is about a passage they selected, quoted in their message. That exact text could not be found in the document above — it may have been edited since, or copied with different formatting. Use the document as context to locate the closest matching region, and say so if you are unsure which passage they mean.`;
+The user's question is about a passage they selected, quoted in their message. That selection could not be uniquely located. Ask for a longer passage rather than guessing which occurrence to change.`;
     }
 
     return section;
@@ -249,10 +230,12 @@ The user's question is about a passage they selected, quoted in their message. T
 
     const exact = documentText.indexOf(needle);
     if (exact !== -1) {
+      if (documentText.indexOf(needle, exact + 1) !== -1) return null;
       return { start: exact, end: exact + needle.length, approximate: false };
     }
 
     const loose = this.findLooseMatch(documentText, needle);
+    if (loose === false) return null;
     if (loose) return { ...loose, approximate: false };
 
     // Last resort: match just the opening of the selection
@@ -298,12 +281,16 @@ The user's question is about a passage they selected, quoted in their message. T
       indexMap.push(i);
     }
 
-    let idx = normalized.indexOf(normalizedNeedle);
+    let query = normalizedNeedle;
+    let idx = normalized.indexOf(query);
     let length = normalizedNeedle.length;
     if (idx === -1) {
-      idx = normalized.toLowerCase().indexOf(normalizedNeedle.toLowerCase());
+      normalized = normalized.toLowerCase();
+      query = normalizedNeedle.toLowerCase();
+      idx = normalized.indexOf(query);
     }
     if (idx === -1) return null;
+    if (normalized.indexOf(query, idx + 1) !== -1) return false;
 
     const start = indexMap[idx];
     const end = indexMap[idx + length - 1] + 1;

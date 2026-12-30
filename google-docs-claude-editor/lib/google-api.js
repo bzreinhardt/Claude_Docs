@@ -215,14 +215,15 @@ export class GoogleDocsAPI {
       });
 
       if (!retryResponse.ok) {
-        throw new Error(`API request failed: ${retryResponse.status}`);
+        const error = await retryResponse.json().catch(() => ({}));
+        throw Object.assign(new Error(error.error?.message || `API request failed: ${retryResponse.status}`), { status: retryResponse.status });
       }
       return this._parseBody(retryResponse);
     }
 
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
-      throw new Error(error.error?.message || `API request failed: ${response.status}`);
+      throw Object.assign(new Error(error.error?.message || `API request failed: ${response.status}`), { status: response.status });
     }
 
     return this._parseBody(response);
@@ -256,6 +257,15 @@ export class GoogleDocsAPI {
     return this.apiRequest(url);
   }
 
+  // Each action gets its own revision chain. Only our own successful writes
+  // advance the guard, so a collaborator's edit invalidates old indexes.
+  atRevision(documentId, revisionId) {
+    if (!revisionId) throw new Error('Cannot verify this document revision. Check your edit access.');
+    const client = Object.create(this);
+    client.guard = { documentId, revisionId };
+    return client;
+  }
+
   /**
    * Apply batch updates to document
    * @param {string} documentId
@@ -266,13 +276,24 @@ export class GoogleDocsAPI {
   async batchUpdate(documentId, requests, writeMode = null) {
     const url = `${DOCS_API_BASE}/documents/${documentId}:batchUpdate`;
     const body = { requests };
-    if (writeMode) {
-      body.writeControl = { writeMode };
+    if (this.guard?.documentId && documentId !== this.guard.documentId) throw new Error('Document changed.');
+    if (writeMode || this.guard) {
+      body.writeControl = {};
+      if (writeMode) body.writeControl.writeMode = writeMode;
+      if (this.guard) body.writeControl.requiredRevisionId = this.guard.revisionId;
     }
-    return this.apiRequest(url, {
-      method: 'POST',
-      body: JSON.stringify(body)
-    });
+    try {
+      const result = await this.apiRequest(url, { method: 'POST', body: JSON.stringify(body) });
+      if (this.guard && result.writeControl?.requiredRevisionId) {
+        this.guard.revisionId = result.writeControl.requiredRevisionId;
+      }
+      return result;
+    } catch (error) {
+      if (this.guard && /revision|document (has )?changed/i.test(error.message)) {
+        throw Object.assign(new Error('The document changed. Check the latest text and try again.'), { stale: true });
+      }
+      throw error;
+    }
   }
 
   /**

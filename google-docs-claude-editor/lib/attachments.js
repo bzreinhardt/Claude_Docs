@@ -112,17 +112,11 @@ export async function importDoc(source, api = new GoogleDocsAPI()) {
   if (!/^[\w-]+$/.test(docId)) throw new Error('Invalid document ID.');
   const doc = await api.getDocument(docId, true, 'PREVIEW_WITHOUT_SUGGESTIONS');
   const tabs = [];
-  function visit(items) {
-    for (const item of items || []) {
-      const props = item.tabProperties || item;
-      if (!tabId || props.tabId === tabId) {
-        tabs.push({ title: props.title, body: item.documentTab?.body });
-      }
-      visit(item.childTabs);
-    }
+  for (const item of DocumentParser.flattenTabs(doc.tabs)) {
+    const props = item.tabProperties || item;
+    if (!tabId || props.tabId === tabId) tabs.push({ title: props.title, body: item.documentTab?.body });
   }
-  if (doc.tabs?.length) visit(doc.tabs);
-  else if (!tabId) tabs.push({ body: doc.body });
+  if (!doc.tabs?.length && !tabId) tabs.push({ body: doc.body });
   if (!tabs.length) throw new Error('The linked tab was not found. Check the link.');
   const sections = tabs.map(({ title, body }) => {
     const text = new DocumentParser().parse({ body }).text.replace(/\[IMAGE\]/g, '').trim();

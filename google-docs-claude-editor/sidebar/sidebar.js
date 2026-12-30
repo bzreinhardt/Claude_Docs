@@ -468,6 +468,10 @@ class SidebarController {
       this.reviewComments.appendChild(this.createReviewCommentCard(comment));
     });
 
+    const posted = review.comments.filter(c => c.posted).length;
+    this.reviewSection.querySelector('.review-comments-hint').textContent =
+      posted === review.comments.length ? 'Also added as comments in your doc'
+        : posted + ' posted. Check the sidebar for comments that could not be safely placed.';
     this.reviewSection.classList.remove('hidden');
     this.reviewSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -681,6 +685,7 @@ class SidebarController {
 
   displaySuggestions() {
     if (this.suggestions.length === 0) {
+      this.noSuggestions.querySelector('p').textContent = 'No suggestions.';
       this.noSuggestions.classList.remove('hidden');
       return;
     }
@@ -709,7 +714,7 @@ class SidebarController {
       this.suggestionsSection.insertBefore(notice, this.suggestionsSection.firstChild);
     }
 
-    if (!docWrite || this.suggestions.length === 0) {
+    if (!docWrite || (!this.suggestions.length && !docWrite.skipped)) {
       notice.classList.add('hidden');
       return;
     }
@@ -718,6 +723,10 @@ class SidebarController {
     const parts = [];
     let level = 'info';
 
+    if (docWrite.skipped) {
+      level = 'warning';
+      parts.push(docWrite.skipped + ' skipped because the passage was missing, ambiguous or overlapped another edit.');
+    }
     if (docWrite.suggested > 0) {
       parts.push(`${docWrite.suggested} edit${docWrite.suggested === 1 ? '' : 's'} added as suggested edits in the doc.`);
     } else if (docWrite.highlighted > 0) {
@@ -735,6 +744,10 @@ class SidebarController {
       parts.push('Nothing was written to the doc — check the extension service worker console for errors.');
     }
 
+    if (!this.suggestions.length) {
+      this.noSuggestions.querySelector('p').textContent = parts.join(' ');
+      return;
+    }
     notice.textContent = parts.join(' ');
     notice.classList.remove('hidden', 'info', 'warning');
     notice.classList.add(level);
@@ -862,10 +875,7 @@ class SidebarController {
       console.error('Error accepting suggestion:', error);
       card.classList.remove('accepted');
       card.classList.add('modified');
-      card.querySelector('.suggestion-actions').innerHTML =
-        `<span class="modified-label">Text was modified</span>
-         <button class="small-btn dismiss-btn secondary">Dismiss</button>`;
-      card.querySelector('.dismiss-btn').addEventListener('click', () => this.dismissSuggestion(index));
+      card.querySelector('.suggestion-actions').textContent = error.message;
     }
   }
 
@@ -885,6 +895,7 @@ class SidebarController {
         suggestion: suggestion
       });
 
+      if (response.error) throw new Error(response.error);
       if (response.manualAction) {
         // Programmatic reject isn't available for this account —
         // the suggestion is live in the doc, point the user at its ✗ button
@@ -903,7 +914,9 @@ class SidebarController {
         this.recordFeedback(suggestion, 'rejected');
       }
     } catch (error) {
-      console.error('Error rejecting suggestion:', error);
+      card.classList.remove('rejected');
+      card.classList.add('modified');
+      card.querySelector('.suggestion-actions').textContent = error.message;
     }
   }
 
@@ -1029,16 +1042,20 @@ Can you explain more about why this change would improve the document?`;
   }
 
   async acceptAll() {
+    const version = this.documentVersion;
     const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected):not(.modified):not(.dismissed):not(.feedback-card)');
     for (const card of pendingCards) {
+      if (version !== this.documentVersion || !card.isConnected) break;
       const index = parseInt(card.dataset.index);
       await this.acceptSuggestion(index);
     }
   }
 
   async rejectAll() {
+    const version = this.documentVersion;
     const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected):not(.modified):not(.dismissed):not(.feedback-card)');
     for (const card of pendingCards) {
+      if (version !== this.documentVersion || !card.isConnected) break;
       const index = parseInt(card.dataset.index);
       await this.rejectSuggestion(index);
     }

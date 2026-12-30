@@ -64,19 +64,20 @@ async function setCapability(name, available) {
  * comment with quoted text, which Google anchors best-effort.
  * @returns {{ posted: boolean, anchored: boolean }}
  */
-async function postComment(docId, content, position, tabId, quotedText) {
+async function postComment(api, docId, content, position, tabId, quotedText) {
   const available = await getCapability('docsComments');
 
-  if (position && available !== false) {
+  if (api && position && available !== false) {
     try {
-      await googleApi.insertAnchoredComments(docId, [{
+      await api.insertAnchoredComments(docId, [{
         content,
         startIndex: position.startIndex,
         endIndex: position.endIndex
       }], tabId);
-      if (available === undefined) await setCapability('docsComments', true);
+      if (available === undefined) await setCapability('docsComments', true).catch(() => {});
       return { posted: true, anchored: true };
     } catch (e) {
+      if (e.stale) throw e;
       console.warn('Docs API anchored comment failed, falling back to Drive API:', e.message);
       if (available === undefined) await setCapability('docsComments', false);
     }
@@ -103,20 +104,20 @@ function extractCreatedSuggestionIds(response) {
  * Apply one Claude suggestion to the doc as a native Google Docs suggested edit
  * (batchUpdate with writeMode SUGGEST). Returns the created suggestion IDs.
  */
-async function applySuggestedEdit(docId, suggestion, tabId) {
+async function applySuggestedEdit(api, docId, suggestion, tabId) {
   const { startIndex, endIndex } = suggestion.position;
   let response;
 
   switch (suggestion.type) {
     case 'replace':
-      response = await googleApi.replaceText(docId, startIndex, endIndex, suggestion.suggested_text, tabId, 'SUGGEST');
+      response = await api.replaceText(docId, startIndex, endIndex, suggestion.suggested_text, tabId, 'SUGGEST');
       break;
     case 'delete':
-      response = await googleApi.deleteText(docId, startIndex, endIndex, tabId, 'SUGGEST');
+      response = await api.deleteText(docId, startIndex, endIndex, tabId, 'SUGGEST');
       break;
     case 'insert':
       // original_text marks the position; insert after it
-      response = await googleApi.insertText(docId, endIndex, suggestion.suggested_text, tabId, 'SUGGEST');
+      response = await api.insertText(docId, endIndex, suggestion.suggested_text, tabId, 'SUGGEST');
       break;
     default:
       return [];
@@ -242,17 +243,22 @@ async function getSuggestions(docId, tabId, request) {
 
     sendProgress(75, 'Validating suggestions...');
 
+    const writer = googleApi.atRevision(docId, document.revisionId);
     // Validate suggestions against document
     const validatedSuggestions = [];
     for (const suggestion of result.suggestions) {
       const validation = parser.validateSuggestion(suggestion);
-      if (validation.isValid) {
+      const overlaps = validation.isValid && validatedSuggestions.some(({ position }) =>
+        position.startIndex < validation.position.endIndex && validation.position.startIndex < position.endIndex);
+      if (validation.isValid && !overlaps) {
         validatedSuggestions.push({
           ...suggestion,
-          position: validation.position
+          position: validation.position,
+          targetTab: parsed.tabId,
+          repeated: parsed.text.indexOf(suggestion.original_text) !== parsed.text.lastIndexOf(suggestion.original_text)
         });
       } else {
-        console.warn('Invalid suggestion (text not found):', suggestion.original_text);
+        console.warn('Skipped an ambiguous, missing or overlapping suggestion.');
       }
     }
 
@@ -275,6 +281,7 @@ async function getSuggestions(docId, tabId, request) {
     // Track what actually made it into the doc so the UI can report failures
     // instead of them vanishing into the console
     const docWrite = {
+      skipped: result.suggestions.length - validatedSuggestions.length,
       suggested: 0,
       highlighted: 0,
       commentsPosted: 0,
@@ -293,9 +300,10 @@ async function getSuggestions(docId, tabId, request) {
 
     const postAnchoredExplanation = async (suggestion, content) => {
       try {
-        await postComment(docId, content, suggestion.position, actualTabId, suggestion.original_text);
+        await postComment(writer, docId, content, suggestion.position, actualTabId, suggestion.original_text);
         docWrite.commentsPosted++;
       } catch (commentError) {
+        if (commentError.stale) throw commentError;
         console.error('Could not post explanation comment:', commentError);
         docWrite.commentsFailed++;
         recordError(commentError);
@@ -329,7 +337,7 @@ async function getSuggestions(docId, tabId, request) {
         }
 
         try {
-          suggestion.suggestionIds = await applySuggestedEdit(docId, suggestion, actualTabId);
+          suggestion.suggestionIds = await applySuggestedEdit(writer, docId, suggestion, actualTabId);
           suggestion.applied = 'suggested';
           docWrite.suggested++;
 
@@ -340,7 +348,7 @@ async function getSuggestions(docId, tabId, request) {
               if (!suggestion.suggestionIds?.length) {
                 throw new Error('No suggestion ID returned to reply to');
               }
-              await googleApi.addSuggestionReply(
+              await writer.addSuggestionReply(
                 docId,
                 suggestion.suggestionIds[0],
                 `${aiAttribution(claudeApi)} [${suggestion.category}]: ${suggestion.explanation}`
@@ -351,6 +359,7 @@ async function getSuggestions(docId, tabId, request) {
                 await setCapability('suggestionReplies', true);
               }
             } catch (replyError) {
+              if (replyError.stale) throw replyError;
               console.warn('Suggestion-thread reply failed, using anchored comment:', replyError.message);
               suggestionReplies = false;
               await setCapability('suggestionReplies', false);
@@ -362,6 +371,7 @@ async function getSuggestions(docId, tabId, request) {
           }
           continue;
         } catch (suggestError) {
+          if (suggestError.stale) throw suggestError;
           console.warn('Suggest-mode edit failed (Developer Preview not enabled?), falling back to highlights:', suggestError);
           nativeSuggestMode = false;
           await setCapability('suggestMode', false);
@@ -378,7 +388,7 @@ async function getSuggestions(docId, tabId, request) {
       }
 
       try {
-        await googleApi.highlightText(
+        await writer.highlightText(
           docId,
           suggestion.position.startIndex,
           suggestion.position.endIndex,
@@ -388,6 +398,7 @@ async function getSuggestions(docId, tabId, request) {
         suggestion.applied = 'highlighted';
         docWrite.highlighted++;
       } catch (highlightError) {
+        if (highlightError.stale) throw highlightError;
         console.error('Error highlighting:', highlightError);
         docWrite.editsFailed++;
         recordError(highlightError);
@@ -407,7 +418,7 @@ async function getSuggestions(docId, tabId, request) {
       try {
         const overviewPosition = parser.getDocumentRange(0, Math.min(parsed.text.length, 80));
         await postComment(
-          docId,
+          writer, docId,
           `${aiAttribution(claudeApi)} — overall feedback on this document:\n\n${overview}`,
           overviewPosition,
           actualTabId,
@@ -492,6 +503,7 @@ async function getReview(docId, tabId, request) {
 
     sendProgress(75, 'Adding margin comments to the doc...');
 
+    const writer = postComments && document.revisionId ? googleApi.atRevision(docId, document.revisionId) : null;
     // Post each margin comment to the Google Doc, anchored to its quote
     const kindLabels = {
       praise: '👏 Praise',
@@ -508,10 +520,11 @@ async function getReview(docId, tabId, request) {
       // Anchor the comment to the quoted passage's exact range when we can
       // find it; postComment falls back to a Drive API quoted comment.
       const position = comment.quote ? parser.findTextPosition(comment.quote) : null;
+      if (!position) continue;
 
       try {
         const result = await postComment(
-          docId,
+          writer, docId,
           `${aiAttribution(claudeApi)} — ${kindLabels[comment.kind] || comment.kind}:\n${comment.comment}`,
           position,
           parsed.tabId,
@@ -520,6 +533,7 @@ async function getReview(docId, tabId, request) {
         comment.posted = true;
         comment.anchored = result.anchored;
       } catch (commentError) {
+        if (commentError.stale) throw commentError;
         console.warn('Could not post review comment:', commentError);
       }
     }
@@ -542,71 +556,24 @@ async function getReview(docId, tabId, request) {
   }
 }
 
-/**
- * Find and remove the highlight associated with a suggestion.
- * Tries exact text match, then context-based approximate match,
- * then scans the document for highlighted ranges by color.
- * @returns {{ position: Object|null, alreadyModified: boolean }}
- */
+// Never remove formatting from an approximate match.
 async function findAndRemoveHighlight(docId, suggestion, tabId = null) {
+  if (suggestion.applied !== 'highlighted') throw new Error('No matching highlight was created.');
   const document = await googleApi.getDocument(docId, true, 'SUGGESTIONS_INLINE');
   const parser = new DocumentParser();
   const parsed = parser.parse(document, tabId);
-  const actualTabId = parsed.tabId;
-
-  // Strategy 1: Exact text match
-  const position = parser.findTextPosition(
-    suggestion.original_text,
-    suggestion.context_before,
-    suggestion.context_after
-  );
-
-  if (position) {
-    try {
-      await googleApi.removeHighlight(docId, position.startIndex, position.endIndex, actualTabId);
-    } catch (e) {
-      console.warn('Could not remove highlight:', e);
-    }
-    return { position, alreadyModified: false, actualTabId, parser, parsed };
+  const { original_text: original, context_before: before, context_after: after } = suggestion;
+  const position = parser.findTextPosition(original, before, after);
+  // If a duplicate disappeared, the remaining instance might be the wrong one.
+  const lostAnchor = suggestion.repeated && position && (
+    !parsed.text.slice(0, position.textStart).endsWith(before || '') ||
+    !parsed.text.slice(position.textEnd).startsWith(after || ''));
+  if (!position || lostAnchor || suggestion.targetTab !== parsed.tabId) {
+    throw new Error('Passage changed or matches more than once. No change made.');
   }
-
-  // Strategy 2: Scan document for our highlight color and match to this suggestion
-  let body = null;
-  if (document.tabs && document.tabs.length > 0) {
-    let targetTab = tabId ? parser.findTab(document, tabId) : document.tabs[0];
-    if (!targetTab) targetTab = document.tabs[0];
-    body = targetTab.documentTab?.body;
-  } else {
-    body = document.body;
-  }
-
-  const highlightedRanges = DocumentParser.findHighlightedRanges(body, HIGHLIGHT_COLOR);
-  const bestMatch = parser.findBestHighlightMatch(highlightedRanges, suggestion);
-
-  if (bestMatch) {
-    try {
-      await googleApi.removeHighlight(docId, bestMatch.startIndex, bestMatch.endIndex, actualTabId);
-    } catch (e) {
-      console.warn('Could not remove highlight from matched range:', e);
-    }
-    return { position: null, alreadyModified: true, actualTabId, parser, parsed };
-  }
-
-  // Strategy 3: Approximate position from context
-  const approxPosition = parser.findApproximatePosition(
-    suggestion.context_before,
-    suggestion.context_after
-  );
-
-  if (approxPosition) {
-    try {
-      await googleApi.removeHighlight(docId, approxPosition.startIndex, approxPosition.endIndex, actualTabId);
-    } catch (e) {
-      console.warn('Could not remove highlight from approximate area:', e);
-    }
-  }
-
-  return { position: null, alreadyModified: true, actualTabId, parser, parsed };
+  const writer = googleApi.atRevision(docId, document.revisionId);
+  await writer.removeHighlight(docId, position.startIndex, position.endIndex, parsed.tabId);
+  return { position, actualTabId: parsed.tabId, writer };
 }
 
 /**
@@ -618,6 +585,7 @@ async function acceptSuggestion(docId, suggestion, tabId = null) {
     // AcceptSuggestionRequest is Developer Preview, so it can fail for accounts
     // not in the program — in that case the user accepts it in the Docs UI.
     if (suggestion.applied === 'suggested') {
+      if (tabId && suggestion.targetTab !== tabId) throw new Error('The active tab changed.');
       if (suggestion.suggestionIds?.length) {
         try {
           await googleApi.acceptSuggestions(docId, suggestion.suggestionIds);
@@ -636,15 +604,10 @@ async function acceptSuggestion(docId, suggestion, tabId = null) {
 
     const result = await findAndRemoveHighlight(docId, suggestion, tabId);
 
-    if (result.alreadyModified) {
-      return { success: true, alreadyModified: true };
-    }
-
-    // Apply the change based on type
-    const { position, actualTabId } = result;
+    const { position, actualTabId, writer } = result;
     switch (suggestion.type) {
       case 'replace':
-        await googleApi.replaceText(
+        await writer.replaceText(
           docId,
           position.startIndex,
           position.endIndex,
@@ -654,7 +617,7 @@ async function acceptSuggestion(docId, suggestion, tabId = null) {
         break;
 
       case 'delete':
-        await googleApi.deleteText(
+        await writer.deleteText(
           docId,
           position.startIndex,
           position.endIndex,
@@ -664,7 +627,7 @@ async function acceptSuggestion(docId, suggestion, tabId = null) {
 
       case 'insert':
         // For insert, original_text marks the position, insert after it
-        await googleApi.insertText(
+        await writer.insertText(
           docId,
           position.endIndex,
           suggestion.suggested_text,
@@ -694,6 +657,7 @@ async function rejectSuggestion(docId, suggestion, tabId = null) {
     // RejectSuggestionRequest is Developer Preview, so it can fail for accounts
     // not in the program — in that case the user rejects it in the Docs UI.
     if (suggestion.applied === 'suggested') {
+      if (tabId && suggestion.targetTab !== tabId) throw new Error('The active tab changed.');
       if (suggestion.suggestionIds?.length) {
         try {
           await googleApi.rejectSuggestions(docId, suggestion.suggestionIds);
@@ -710,39 +674,23 @@ async function rejectSuggestion(docId, suggestion, tabId = null) {
       return { success: true };
     }
 
-    const result = await findAndRemoveHighlight(docId, suggestion, tabId);
-    return { success: true, alreadyModified: result.alreadyModified };
+    await findAndRemoveHighlight(docId, suggestion, tabId);
+    return { success: true };
   } catch (error) {
     console.error('Error rejecting suggestion:', error);
     return { error: error.message };
   }
 }
 
-/**
- * Make sure the cached document text for a conversation is present and fresh.
- * Refetches when missing or stale, since the user is editing the doc live.
- */
+// Fetch a fresh draft for each turn. A missing tab or failed fetch must never
+// silently substitute text cached from an earlier version.
 async function ensureDocumentContext(contextKey, docId, tabId = null) {
-  if (chatManager.hasDocumentText(contextKey) && !chatManager.isDocumentTextStale(contextKey)) {
-    return true;
-  }
-
-  try {
-    await googleApi.authenticate();
-    const document = await googleApi.getDocument(docId, true);
-    const parser = new DocumentParser();
-    const parsed = parser.parse(document, tabId);
-    chatManager.setDocumentContext(contextKey, {
-      text: parsed.text,
-      title: parsed.title,
-      tabId: parsed.tabId,
-      tabs: parsed.tabs
-    });
-    return true;
-  } catch (fetchError) {
-    console.warn('Could not fetch document for context:', fetchError);
-    return chatManager.hasDocumentText(contextKey);
-  }
+  await googleApi.authenticate();
+  const document = await googleApi.getDocument(docId, true, 'SUGGESTIONS_INLINE');
+  const parser = new DocumentParser();
+  const parsed = parser.parse(document, tabId);
+  chatManager.setDocumentContext(contextKey, parsed);
+  return { document, parser, parsed };
 }
 
 /**
