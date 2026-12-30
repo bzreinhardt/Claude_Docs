@@ -2,6 +2,7 @@
 import { conversationKey } from '../lib/chat-manager.js';
 import { REVIEWER_PERSONAS } from '../lib/claude-api.js';
 import { ModelPicker } from '../lib/model-picker.js';
+import { confirmReplacement, rewriteCard } from './rewrites.js';
 import { AttachmentPanel } from './attachments.js';
 
 class SidebarController {
@@ -122,7 +123,7 @@ class SidebarController {
     this.getSuggestionsBtn.addEventListener('click', () => this.getSuggestions());
     this.acceptAllBtn.addEventListener('click', () => this.acceptAll());
     this.rejectAllBtn.addEventListener('click', () => this.rejectAll());
-    this.retryBtn.addEventListener('click', () => this.getSuggestions());
+    this.retryBtn.addEventListener('click', () => this.checkCurrentTab());
     this.authBtn.addEventListener('click', () => this.authenticate());
     this.settingsBtn.addEventListener('click', () => this.openOptions());
 
@@ -143,6 +144,13 @@ class SidebarController {
     // Selection events
     this.getSelectionBtn.addEventListener('click', () => this.getSelection());
     this.clearSelectionBtn.addEventListener('click', () => this.clearSelection());
+    document.getElementById('rewrite-selection').onclick = () => {
+      if (!this.currentSelection) return;
+      if (!this.chatInput.value.trim()) this.chatInput.value = 'Rewrite this passage for clarity.';
+      this.chatInput.focus();
+      this.chatInput.select();
+      this.autoResizeInput();
+    };
 
     // Instructions events
     this.toggleInstructionsBtn.addEventListener('click', () => this.toggleInstructions());
@@ -230,6 +238,7 @@ class SidebarController {
       const match = tab?.url?.match(/^https:\/\/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/);
       if (!match) {
         document.getElementById('paid-retry').close('cancel');
+        document.getElementById('direct-rewrite').close('cancel');
         this.attachments.setDocument(null);
         this.showView('notDocs');
         return;
@@ -245,6 +254,7 @@ class SidebarController {
       // Reset only the view. A document's saved chat survives navigation.
       if (conversationKey(newDocId, newTabId) !== conversationKey(this.currentDocId, this.currentTabId)) {
         document.getElementById('paid-retry').close('cancel');
+        document.getElementById('direct-rewrite').close('cancel');
         this.documentVersion++;
         this.currentDocId = newDocId;
         this.currentTabId = newTabId;
@@ -1092,13 +1102,59 @@ Can you explain more about why this change would improve the document?`;
   setChatBusy(busy) {
     this.sendBtn.disabled = busy;
     this.clearChatBtn.disabled = busy;
+    this.chatMessages.querySelectorAll('.apply-rewrite, .refine-rewrite').forEach(btn => btn.disabled = busy);
   }
 
   renderHistory(history) {
     this.chatMessages.innerHTML = history.length ? '' : this.chatWelcome;
-    for (const { role, content, selection } of history) {
+    for (const { role, content, selection, edit } of history) {
       if (role === 'user') this.showQuestion(content, selection);
-      else this.addMessageToUI(role, content);
+      else {
+        const bubble = this.addMessageToUI(role, content);
+        if (edit) bubble.appendChild(rewriteCard(edit, {
+          refine: draft => this.refineRewrite(draft),
+          apply: draft => this.applyRewrite(draft)
+        }));
+      }
+    }
+    this.chatMessages.scrollTop = this.chatMessages.scrollHeight;
+  }
+
+  refineRewrite(edit) {
+    this.currentSelection = edit.original;
+    this.refineId = edit.id;
+    this.showSelectionPreview(edit.replacement);
+    this.chatInput.placeholder = 'How should this version change?';
+    this.chatInput.focus();
+  }
+
+  async applyRewrite(edit) {
+    if (this.sendBtn.disabled || !this.currentDocId) return;
+    const version = this.documentVersion;
+    const direct = edit.state === 'unsupported';
+    const request = {
+      type: 'applyChatEdit', docId: this.currentDocId, tabId: this.currentTabId, editId: edit.id, direct
+    };
+    if (direct && !await confirmReplacement(edit)) return;
+    if (version !== this.documentVersion) return;
+    this.setChatBusy(true);
+    this.chatStatus.textContent = 'Verifying the passage in Docs…';
+    try {
+      const response = await chrome.runtime.sendMessage(request);
+      if (version !== this.documentVersion) return;
+      if (response.error) throw new Error(response.error);
+      this.renderHistory(response.history);
+      const index = response.history.findIndex(turn => turn.edit?.id === edit.id);
+      this.chatMessages.children[index]?.querySelector('.rewrite-actions')?.scrollIntoView({ block: 'nearest' });
+      this.chatStatus.textContent = '';
+      if (this.refineId === edit.id) this.clearSelection();
+    } catch (error) {
+      if (version === this.documentVersion) {
+        await this.loadChatHistory();
+        if (version === this.documentVersion) this.chatStatus.textContent = error.message;
+      }
+    } finally {
+      if (version === this.documentVersion) this.setChatBusy(false);
     }
   }
 
@@ -1133,6 +1189,7 @@ Can you explain more about why this change would improve the document?`;
 
     const version = this.documentVersion;
     const selection = this.currentSelection || null;
+    const refineId = this.refineId;
     this.chatInput.value = '';
     this.autoResizeInput();
     this.clearSelection();
@@ -1150,6 +1207,7 @@ Can you explain more about why this change would improve the document?`;
         message,
         suggestions: this.suggestions,
         selection,
+        refineId,
         instructions: this.instructionsInput.value.trim() || null
       });
       if (version !== this.documentVersion) return;
@@ -1317,6 +1375,7 @@ Can you explain more about why this change would improve the document?`;
 
       if (version !== this.documentVersion) return;
       if (selectedText) {
+        this.refineId = null;
         this.currentSelection = selectedText;
         this.showSelectionPreview(selectedText);
         this.getSelectionBtn.classList.add('active');
@@ -1337,6 +1396,8 @@ Can you explain more about why this change would improve the document?`;
   }
 
   showSelectionPreview(text) {
+    this.selectionPreview.querySelector('.selection-label').textContent = this.refineId ? 'Refining' : 'Selected';
+    document.getElementById('rewrite-selection').hidden = !!this.refineId;
     // Truncate if too long
     const displayText = text.length > 100 ? text.substring(0, 100) + '...' : text;
     this.selectionText.textContent = displayText;
@@ -1367,6 +1428,7 @@ Can you explain more about why this change would improve the document?`;
   }
 
   clearSelection() {
+    this.refineId = null;
     this.currentSelection = '';
     this.selectionPreview.classList.add('hidden');
     this.getSelectionBtn.classList.remove('active');

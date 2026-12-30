@@ -1,3 +1,5 @@
+import { EDIT_INSTRUCTIONS, editForHistory } from './chat-edits.js';
+
 // Google Docs can open the first tab with or without ?tab=t.0.
 export function conversationKey(docId, tabId) {
   return `${docId}:${tabId || 't.0'}`;
@@ -76,22 +78,31 @@ export class ChatManager {
     });
   }
 
-  sendMessage(key, content, selection, getReply) {
+  sendMessage(key, content, selection, getReply, refineId = null) {
     return this.inOrder(key, async () => {
       const history = await this.readHistory(key);
       history.push({ role: 'user', content, selection });
 
       // Preserve the exact selection for follow-ups, but show the original
       // question in the sidebar and send only role/content to the model.
-      const messages = history.map(({ role, content, selection }) => ({
+      const messages = history.map(({ role, content, selection, edit }) => ({
         role,
-        content: selection ? `Selected passage:\n"${selection}"\n\n${content}` : content
+        content: selection ? `Selected passage:\n"${selection}"\n\n${content}` : content + (edit ? editForHistory(edit) : '')
       }));
-      const reply = await getReply(messages);
+      if (refineId) {
+        const previous = history.find(turn => turn.edit?.id === refineId)?.edit;
+        if (!previous || previous.original !== selection) throw new Error('That rewrite is no longer in this chat.');
+        messages.at(-1).content = 'Refine this proposed version: ' + JSON.stringify(previous.replacement) +
+          '\n\n' + messages.at(-1).content;
+      }
+      const answer = await getReply(messages);
+      const reply = typeof answer === 'string' ? answer : answer?.reply;
       if (!reply?.trim()) throw new Error('The model returned an empty reply.');
 
-      // Commit the pair together. Failed attempts never become model context.
-      history.push({ role: 'assistant', content: reply });
+      // Store the preview with this exact turn so an older revision can be chosen.
+      const assistant = { role: 'assistant', content: reply };
+      if (answer?.edit) assistant.edit = answer.edit;
+      history.push(assistant);
       const recent = history.slice(-2 * MAX_EXCHANGES);
       try {
         await chrome.storage.local.set({ [`chat:${key}`]: recent });
@@ -155,7 +166,7 @@ Be helpful, concise, and specific in your responses. Reference the document cont
       });
     }
 
-    return prompt;
+    return prompt + '\n' + EDIT_INSTRUCTIONS;
   }
 
   /**

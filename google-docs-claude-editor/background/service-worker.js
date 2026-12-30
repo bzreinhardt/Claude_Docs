@@ -8,6 +8,7 @@ import { attachmentKey, selectedAttachments } from '../lib/attachments.js';
 import { CATALOG_KEY } from '../lib/model-catalog.js';
 import { DocumentParser } from '../lib/document-parser.js';
 import { ChatManager, conversationKey } from '../lib/chat-manager.js';
+import { applyChatEdit, parseChatReply } from '../lib/chat-edits.js';
 import { StyleManager } from '../lib/style-manager.js';
 
 // Initialize API clients
@@ -852,7 +853,7 @@ async function handleChatMessage(docId, userMessage, suggestions, tabId, request
 
     // Every chat turn gets the whole document as context — including turns
     // about a selected passage, which only makes sense read in context.
-    await ensureDocumentContext(contextKey, docId, tabId);
+    const { parser } = await ensureDocumentContext(contextKey, docId, tabId);
 
     // Update suggestions context if provided
     if (suggestions && suggestions.length > 0) {
@@ -867,8 +868,9 @@ async function handleChatMessage(docId, userMessage, suggestions, tabId, request
     // Build system prompt with document context and style
     const styleContext = await styleManager.buildStyleContext();
     const systemPrompt = chatManager.buildSystemPrompt(contextKey, styleContext || null, { selection });
-    return claudeApi.sendChatMessage(systemPrompt, messages);
-  });
+    const answer = await claudeApi.sendChatMessage(systemPrompt, messages);
+    return parseChatReply(answer, parser, selection);
+  }, request.refineId);
 }
 
 /**
@@ -912,6 +914,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       case 'sendChatMessage':
         return await handleChatMessage(message.docId, message.message, message.suggestions, message.tabId, message);
+
+      case 'applyChatEdit': {
+        const key = conversationKey(message.docId, message.tabId);
+        return applyChatEdit(chatManager, googleApi, key, message);
+      }
 
       case 'getCommentThreads':
         return await getCommentThreads(message.docId);

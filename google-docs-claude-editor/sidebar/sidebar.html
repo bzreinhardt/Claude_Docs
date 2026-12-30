@@ -173,7 +173,7 @@
 
           <div id="chat-messages" class="chat-messages">
             <div class="chat-welcome">
-              <p>Ask about this document or copy a passage to discuss it.</p>
+              <p>Ask about this draft or request a rewrite. Preview and refine the wording before applying a suggestion.</p>
               <p class="chat-welcome-hint">Chat remembers the last 20 exchanges in this Docs tab. Use the trash button to start over.</p>
             </div>
           </div>
@@ -181,7 +181,7 @@
           <p id="chat-status" role="status"></p>
           <div class="chat-input-area">
             <div class="chat-input-row">
-              <button id="get-selection-btn" class="selection-btn" title="Ask about selected text">
+              <button id="get-selection-btn" class="selection-btn" title="Copy a passage in Docs, then click to use it in chat" aria-label="Use copied passage">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M4 7V4h16v3"></path>
                   <path d="M9 20h6"></path>
@@ -198,6 +198,7 @@
             <div id="selection-preview" class="selection-preview hidden">
               <span class="selection-label">Selected:</span>
               <span id="selection-text" class="selection-text"></span>
+              <button id="rewrite-selection" class="small-btn secondary">Rewrite</button>
               <button id="clear-selection-btn" class="clear-selection-btn" title="Clear selection">&times;</button>
             </div>
           </div>
@@ -207,7 +208,7 @@
       <!-- Error view -->
       <div id="error-view" class="view hidden">
         <p class="error-message"></p>
-        <button id="retry-btn" class="primary-btn">Retry</button>
+        <button id="retry-btn" class="primary-btn">Return to sidebar</button>
       </div>
 
       <!-- Auth required view -->
@@ -218,6 +219,34 @@
     </main>
   </div>
 
+  <template id="rewrite-card">
+    <article class="rewrite-card">
+      <h3>Original</h3>
+      <div class="rewrite-before"></div>
+      <h3>Revision</h3>
+      <div class="rewrite-after"></div>
+      <p class="rewrite-status" role="status"></p>
+      <div class="rewrite-actions">
+        <button class="small-btn secondary copy-rewrite">Copy</button>
+        <button class="small-btn secondary refine-rewrite">Refine</button>
+        <button class="small-btn primary apply-rewrite">Apply</button>
+      </div>
+    </article>
+  </template>
+  <dialog id="direct-rewrite" aria-labelledby="direct-title">
+    <form method="dialog">
+      <h3 id="direct-title">Replace text directly?</h3>
+      <p>This changes the draft immediately, without a Google Docs suggestion. Anyone with access can see the change.</p>
+      <h4>Original</h4>
+      <div class="rewrite-before"></div>
+      <h4>Replace with</h4>
+      <div class="rewrite-after"></div>
+      <div class="rewrite-actions">
+        <button class="small-btn secondary" value="cancel" autofocus>Cancel</button>
+        <button class="small-btn primary" value="replace">Replace text</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="attachments" aria-labelledby="attachments-title">
     <div class="attachment-body">
       <h2 id="attachments-title">Attachments</h2>

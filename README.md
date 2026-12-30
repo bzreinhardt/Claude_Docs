@@ -11,7 +11,7 @@ A Chrome and Brave extension for editing, reviewing, and discussing Google Docs 
 - **Comments**: Explains each suggested edit as a reply inside the suggestion's own thread (same margin card as the change, via the preview `AddCommentReplyRequest` with `suggestionId`); falls back to a comment anchored to the passage, then to Drive API quoted comments
 - **Clear AI Attribution**: Suggestions and comments are authored by your Google account (that's how OAuth works), so every comment is prefixed with the AI that wrote it (e.g. "🤖 Claude (AI)") to make its origin unmistakable to collaborators
 - **High-Level Feedback**: Alongside concrete edits, the edit pass posts an overall assessment as a comment at the top of the doc, plus passage-anchored feedback comments (structure, argument, flow) that don't propose a specific text change
-- **Chat Interface**: Discuss suggestions or ask questions about your document
+- **Chat** — Ask questions, refine a rewrite in conversation and apply the version you choose as a suggested edit.
 - **Attachments**: Give the model instructions, examples or other material from files and Google Docs. Each Doc has its own set.
 - **Selection Support**: Select text and ask about specific passages, always with the whole document as context
 - **Comment Threads**: Ask the AI to answer a reply in a margin thread you or the AI started
@@ -163,9 +163,19 @@ For example, attach the application guidelines and a successful proposal. Ask �
 
 Ask a follow-up in **Chat** or reopen the sidebar to pick up where you left off.
 Each Docs tab has a separate conversation. The last 20 completed exchanges,
-including selected passages, are saved locally in this Chrome profile and sent
-with your next question. The extension fetches document text separately.
+including selected passages and proposed rewrites, are saved locally in this Chrome profile and sent
+with your next question. The extension fetches the active draft again for each turn.
 The trash button clears only the current Docs tab's chat.
+
+### Rewriting a passage in chat
+
+Ask for a rewrite in **Chat**, for example “Shorten the opening paragraph by a third.” To pick the exact passage, copy it in Docs and click the **T** button by the message box. **Rewrite** fills in a starting prompt you can change before sending.
+
+Compare the original and the revision in the preview. Click **Refine** under any available version to give it another instruction, or ask a follow-up directly. **Copy** copies just the proposed wording. **Apply** checks the live tab and passage, then submits the displayed text as a Google Docs suggestion. Accept or reject it in Docs. Previewing, refining and copying do not change the Doc.
+
+If Google explicitly declines native suggestions, **Replace directly…** offers a separate confirmation showing the exact text change. Confirming changes the shared document immediately. If the result of a write is uncertain, inspect the Doc before requesting a new rewrite.
+
+Ask for one passage per turn. For a missing or repeated phrase, include enough surrounding text to identify it uniquely. If the passage moves, changes, or contains pending suggestions, ask for a fresh rewrite after checking the draft.
 
 ### Replying to Comment Threads
 
@@ -211,7 +221,7 @@ Programmatic accept/reject uses Docs API endpoints that are currently in Google'
 
 1. Select text in your Google Doc
 2. Press **Cmd+C** (Mac) or **Ctrl+C** (Windows) to copy
-3. Click **Get Selection** in the sidebar
+3. Click the **T** button in the sidebar
 4. Type your question about the selected text
 
 The selected model receives the whole document alongside your question, with the selected
@@ -228,7 +238,7 @@ on the selection instead of the full text.
 
 ### Multi-Tab Documents
 
-The extension detects which tab you're viewing in a Google Doc (via the `?tab=t.X` URL parameter) and analyzes only that tab's content. Switching tabs in the document will update the extension's context.
+The extension follows the active tab ID, including nested tabs. An explicit tab that cannot be found stops the action. The first tab is used only when the URL has no tab ID. Edits need a unique, contiguous match in the current tab. Ambiguous passages stay out of the document. Revision checks stop stale writes when another edit changes the document.
 
 ## Troubleshooting
 
