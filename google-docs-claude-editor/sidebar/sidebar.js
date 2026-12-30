@@ -4,6 +4,7 @@ import { REVIEWER_PERSONAS } from '../lib/claude-api.js';
 import { ModelPicker } from '../lib/model-picker.js';
 import { confirmReplacement, rewriteCard } from './rewrites.js';
 import { writingMode } from '../lib/writing.js';
+import { TKPanel } from './tk-panel.js';
 import { ReviewTools } from './review-tools.js';
 import { MultiReview } from './multi-review.js';
 import { Coaching } from './coaching.js';
@@ -94,6 +95,7 @@ class SidebarController {
 
     // Review elements
     this.getReviewBtn = document.getElementById('get-review-btn');
+    this.tk = new TKPanel(this);
     this.reviewTools = new ReviewTools(this);
     this.multiReview = new MultiReview(this);
     this.reviewSection = document.getElementById('review-section');
@@ -309,6 +311,7 @@ class SidebarController {
         this.attachments.setDocument(null);
         this.multiReview.reset();
         this.reviewTools.reset();
+        this.tk.reset();
         this.currentDocId = null;
         this.documentVersion++;
         this.showView('notDocs');
@@ -346,6 +349,7 @@ class SidebarController {
         this.clearReview();
         this.multiReview.reset();
         this.reviewTools.reset();
+        this.tk.reset();
         this.resetCommentReplies();
         this.suggestionsPanel.querySelector('.panel-content').scrollTop = 0;
         this.instructionsInput.value = '';
@@ -422,6 +426,7 @@ class SidebarController {
         return;
       }
       const action = {
+        suggestTK: 'TK request',
         reviewRound: 'iterative review, including prior feedback and changed excerpts,',
         blindRead: 'blind test with the active tab’s text only',
         compareIntent: 'comparison with your intent and the saved reading only',

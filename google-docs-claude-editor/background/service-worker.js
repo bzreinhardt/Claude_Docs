@@ -10,6 +10,7 @@ import { DocumentParser } from '../lib/document-parser.js';
 import { ChatManager, conversationKey } from '../lib/chat-manager.js';
 import { applyChatEdit, parseChatReply } from '../lib/chat-edits.js';
 import { currentWritingMode, requireEditor, prepareSketch, parseWritingReply } from '../lib/writing.js';
+import { draftEvidence, findMarkers, selectMarkers, suggestMarkers } from '../lib/tk.js';
 import { readBlind, compareIntent } from '../lib/reader.js';
 import { reviewRound, setDecision, trackIssue } from '../lib/review-rounds.js';
 import { updateRecord } from '../lib/review-records.js';
@@ -148,6 +149,10 @@ async function initClaudeApi(request = {}) {
   const local = await chrome.storage.local.get(keys);
   const mode = billingMode(local.billingMode);
   const files = selectedAttachments(local[fileKey], attachmentVersion);
+  const autoTK = request.type === 'suggestTK' && request.automatic;
+  if (autoTK && (mode === 'openrouter' || !request.billingMode)) {
+    throw new Error('Automatic TK suggestions require subscription billing.');
+  }
   if (request.billingMode && (request.billingMode !== mode || request.model !== model)) {
     throw new Error('The model or billing choice changed. Please try again.');
   }
@@ -155,7 +160,7 @@ async function initClaudeApi(request = {}) {
     throw new Error('Add your OpenRouter API key in Settings or choose Subscription only.');
   }
   // Background operations (style learning) have no user to ask for a paid retry.
-  const approveRetry = request.requestId && mode === 'preferred' ? async (target = model, phase) => {
+  const approveRetry = !autoTK && request.requestId && mode === 'preferred' ? async (target = model, phase) => {
     if (!openrouterApiKey) throw new Error('Subscription limit reached. No OpenRouter key is configured.');
     const reply = await chrome.runtime.sendMessage({
       type: 'confirmOpenRouter', requestId: request.requestId, model: target, ...(phase && { phase })
@@ -907,11 +912,11 @@ async function handleChatMessage(docId, userMessage, suggestions, tabId, request
 
 // Exclude pending suggestions so a reader sees only what the author has
 // committed to the draft. Return body text only, without title or metadata.
-async function readDraft({ docId, tabId }) {
-  await googleApi.authenticate();
-  const document = await googleApi.getDocument(docId, true, 'PREVIEW_WITHOUT_SUGGESTIONS');
+async function readDraft({ docId, tabId }, api = googleApi, allowEmpty = false) {
+  await api.authenticate();
+  const document = await api.getDocument(docId, true, 'PREVIEW_WITHOUT_SUGGESTIONS');
   const { text } = new DocumentParser().parse(document, tabId);
-  if (!text.trim()) throw new Error('This Docs tab has no draft text.');
+  if (!allowEmpty && !text.trim()) throw new Error('This Docs tab has no draft text.');
   return text;
 }
 
@@ -924,6 +929,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     switch (message.type) {
       case 'getSuggestions':
         return await getSuggestions(message.docId, message.tabId, message);
+
+      case 'scanTK':
+      case 'suggestTK': {
+        const api = message.automatic ? new GoogleDocsAPI({interactive:false}) : googleApi;
+        const draft = await readDraft(message, api, true);
+        const items = findMarkers(draft);
+        if (message.type === 'scanTK') {
+          const source = draftEvidence(draft);
+          const present = (message.quotes || []).filter(quote => source.includes(quote));
+          return {items, present};
+        }
+        const selected = selectMarkers(items, message.targets);
+        const mode = await currentWritingMode(message.writingMode);
+        const client = await initClaudeApi(message);
+        const answers = await suggestMarkers(client, draft, selected, mode, message.instructions);
+        return {answers};
+      }
 
       case 'reviewRound':
         return updateRecord(chatManager, 'rounds', message, async record => {

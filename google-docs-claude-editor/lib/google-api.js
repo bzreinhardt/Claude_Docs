@@ -14,14 +14,16 @@ const OAUTH_CONFIG = {
 };
 
 export class GoogleDocsAPI {
-  constructor() {
+  constructor({ interactive = true } = {}) {
+    // A scheduled TK scan must never open Google login, even on a 401 retry.
+    this.interactive = interactive;
     this.accessToken = null;
   }
 
   /**
    * Get OAuth access token using launchWebAuthFlow (works with new Google OAuth restrictions)
    */
-  async authenticate(interactive = true) {
+  async authenticate(interactive = this.interactive) {
     // First check if we have a cached token
     const cached = await this._getCachedToken();
     if (cached) {

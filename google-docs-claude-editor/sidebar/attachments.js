@@ -64,7 +64,7 @@ export class AttachmentPanel {
       if (!event.dataTransfer.types.includes('Files')) return;
       event.preventDefault();
       const allowed = this.page?.loaded && !this.draft?.busy &&
-        !byId('main-view').classList.contains('hidden') && !byId('paid-retry').open && !byId('review-tools').open && !byId('review-setup').open && !byId('review-report').open;
+        !byId('main-view').classList.contains('hidden') && !byId('paid-retry').open && !byId('tk-dialog').open && !byId('review-tools').open && !byId('review-setup').open && !byId('review-report').open;
       event.dataTransfer.dropEffect = allowed ? 'copy' : 'none';
       dragging(allowed);
     });
