@@ -1,4 +1,5 @@
-import { EDIT_INSTRUCTIONS, editForHistory } from './chat-edits.js';
+import { editForHistory } from './chat-edits.js';
+import { writingInstructions } from './writing.js';
 
 // Google Docs can open the first tab with or without ?tab=t.0.
 export function conversationKey(docId, tabId) {
@@ -85,23 +86,28 @@ export class ChatManager {
 
       // Preserve the exact selection for follow-ups, but show the original
       // question in the sidebar and send only role/content to the model.
-      const messages = history.map(({ role, content, selection, edit }) => ({
-        role,
-        content: selection ? `Selected passage:\n"${selection}"\n\n${content}` : content + (edit ? editForHistory(edit) : '')
-      }));
+      const messages = history.map(({ role, content, selection, edit, options, sketch }) => {
+        if (selection) content = `Selected passage:\n"${selection}"\n\n${content}`;
+        if (edit) content += editForHistory(edit);
+        if (options) content += '\nAlternatives: ' + JSON.stringify(options);
+        if (sketch) content = `Sketch (${sketch.stage}): ` + content;
+        return { role, content };
+      });
       if (refineId) {
         const previous = history.find(turn => turn.edit?.id === refineId)?.edit;
         if (!previous || previous.original !== selection) throw new Error('That rewrite is no longer in this chat.');
         messages.at(-1).content = 'Refine this proposed version: ' + JSON.stringify(previous.replacement) +
           '\n\n' + messages.at(-1).content;
       }
-      const answer = await getReply(messages);
+      const answer = await getReply(messages, history);
       const reply = typeof answer === 'string' ? answer : answer?.reply;
       if (!reply?.trim()) throw new Error('The model returned an empty reply.');
 
       // Store the preview with this exact turn so an older revision can be chosen.
       const assistant = { role: 'assistant', content: reply };
       if (answer?.edit) assistant.edit = answer.edit;
+      if (answer?.options) assistant.options = answer.options;
+      if (answer?.sketch) assistant.sketch = answer.sketch;
       history.push(assistant);
       const recent = history.slice(-2 * MAX_EXCHANGES);
       try {
@@ -159,14 +165,14 @@ Be helpful, concise, and specific in your responses. Reference the document cont
     }
 
     // Add suggestions context if available
-    if (conversation.suggestions && conversation.suggestions.length > 0) {
+    if (options.mode === 'editor' && conversation.suggestions && conversation.suggestions.length > 0) {
       prompt += `\n\nCurrent Editing Suggestions:\n`;
       conversation.suggestions.forEach((s, i) => {
         prompt += `\n${i + 1}. [${s.category}] "${s.original_text}" → "${s.suggested_text}"\n   Reason: ${s.explanation}`;
       });
     }
 
-    return prompt + '\n' + EDIT_INSTRUCTIONS;
+    return prompt + '\n' + writingInstructions(options.mode, options.task);
   }
 
   /**

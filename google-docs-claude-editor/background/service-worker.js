@@ -9,6 +9,7 @@ import { CATALOG_KEY } from '../lib/model-catalog.js';
 import { DocumentParser } from '../lib/document-parser.js';
 import { ChatManager, conversationKey } from '../lib/chat-manager.js';
 import { applyChatEdit, parseChatReply } from '../lib/chat-edits.js';
+import { currentWritingMode, requireEditor, prepareSketch, parseWritingReply } from '../lib/writing.js';
 import { StyleManager } from '../lib/style-manager.js';
 
 // Initialize API clients
@@ -183,6 +184,7 @@ function sendProgress(progress, text) {
  */
 async function getSuggestions(docId, tabId, request) {
   try {
+    await requireEditor();
     const { instructions } = request;
     const claudeApi = await initClaudeApi(request);
 
@@ -313,6 +315,7 @@ async function getSuggestions(docId, tabId, request) {
 
     for (const suggestion of sortedSuggestions) {
       if (!suggestion.position) continue;
+      await requireEditor();
 
       // Feedback-only items: an anchored comment, no text change
       if (suggestion.type === 'comment_only') {
@@ -416,6 +419,7 @@ async function getSuggestions(docId, tabId, request) {
     // which suggested edits further down don't shift.
     const overview = result.overview || '';
     if (overview) {
+      await requireEditor();
       try {
         const overviewPosition = parser.getDocumentRange(0, Math.min(parsed.text.length, 80));
         await postComment(
@@ -496,6 +500,7 @@ async function getReview(docId, tabId, request) {
     const styleContext = await styleManager.buildStyleContext();
 
     const review = await claudeApi.getDocumentReview(parsed.text, {
+      mode: await currentWritingMode(request.writingMode),
       persona,
       documentTitle: parsed.title,
       customInstructions: instructions,
@@ -822,6 +827,7 @@ async function replyToCommentThread(docId, threadId, tabId, request) {
     const styleContext = await styleManager.buildStyleContext();
 
     const replyText = (await claudeApi.getCommentReply(documentContext, thread.posts, {
+      mode: await currentWritingMode(request.writingMode),
       persona,
       documentTitle: conversation.documentTitle,
       quote: thread.quote || null,
@@ -848,7 +854,10 @@ async function replyToCommentThread(docId, threadId, tabId, request) {
 async function handleChatMessage(docId, userMessage, suggestions, tabId, request) {
   const { instructions = null, selection = null } = request;
   const contextKey = conversationKey(docId, tabId);
-  return chatManager.sendMessage(contextKey, userMessage, selection, async messages => {
+  const { task, sourceId } = request;
+  return chatManager.sendMessage(contextKey, userMessage, selection, async (messages, history) => {
+    const mode = await currentWritingMode(request.writingMode);
+    const brief = prepareSketch(task, sourceId, history, messages, selection) || userMessage;
     const claudeApi = await initClaudeApi(request);
 
     // Every chat turn gets the whole document as context — including turns
@@ -867,9 +876,10 @@ async function handleChatMessage(docId, userMessage, suggestions, tabId, request
 
     // Build system prompt with document context and style
     const styleContext = await styleManager.buildStyleContext();
-    const systemPrompt = chatManager.buildSystemPrompt(contextKey, styleContext || null, { selection });
+    const systemPrompt = chatManager.buildSystemPrompt(contextKey, styleContext || null, { selection, mode, task });
     const answer = await claudeApi.sendChatMessage(systemPrompt, messages);
-    return parseChatReply(answer, parser, selection);
+    if (mode === 'editor' && !task) return parseChatReply(answer, parser, selection);
+    return parseWritingReply(answer, task, brief);
   }, request.refineId);
 }
 
@@ -887,9 +897,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return await getReview(message.docId, message.tabId, message);
 
       case 'acceptSuggestion':
+        await requireEditor();
         return await acceptSuggestion(message.docId, message.suggestion, message.tabId);
 
       case 'rejectSuggestion':
+        await requireEditor();
         return await rejectSuggestion(message.docId, message.suggestion, message.tabId);
 
       case 'authenticate':
@@ -917,7 +929,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       case 'applyChatEdit': {
         const key = conversationKey(message.docId, message.tabId);
-        return applyChatEdit(chatManager, googleApi, key, message);
+        await requireEditor();
+        return applyChatEdit(chatManager, googleApi, key, message, requireEditor);
       }
 
       case 'getCommentThreads':

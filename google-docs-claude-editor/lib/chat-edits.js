@@ -41,7 +41,7 @@ export function editForHistory(edit) {
 
 // Serialize with chat sends, clears and other clicks, including other windows.
 // Look up the stored preview by ID. The sidebar cannot supply different text.
-export function applyChatEdit(manager, api, key, { docId, tabId, editId, direct = false }) {
+export function applyChatEdit(manager, api, key, { docId, tabId, editId, direct = false }, beforeWrite = null) {
   return manager.inOrder(key, async () => {
     const history = await manager.readHistory(key);
     const edit = history.find(turn => turn.role === 'assistant' && turn.edit?.id === editId)?.edit;
@@ -64,6 +64,7 @@ export function applyChatEdit(manager, api, key, { docId, tabId, editId, direct 
     const writer = api.atRevision(docId, document.revisionId);
     // Persist before the network call. A disconnected worker or uncertain
     // response must not expose the same write a second time after reload.
+    if (beforeWrite) await beforeWrite();
     await save('pending');
     try {
       await writer.replaceText(docId, range.startIndex, range.endIndex,

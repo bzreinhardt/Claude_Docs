@@ -270,7 +270,8 @@ main {
 }
 
 .suggestions-panel.collapsed {
-  flex: 0 0 auto;
+  flex: 0 0 auto !important;
+  min-height: auto;
 }
 
 .suggestions-panel.collapsed .panel-content {
@@ -1050,6 +1051,79 @@ main {
   font-size: 11px;
   color: #666;
   margin-top: 4px;
+}
+
+/* Writing modes and sidebar-only coaching tools */
+[data-mode]:not([data-mode="editor"]) :is(#get-suggestions-btn, #suggestions-section, #suggestion-count, #no-suggestions, #doc-write-notice, #edits-overview, #rewrite-selection),
+[data-mode="critic"] :is(#alternatives, #sketch-btn),
+[data-mode="editor"] #alternatives, #clear-chat-btn[hidden] {
+  display: none;
+}
+
+.writing-label, .compose-tools, .coach-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #655f72;
+}
+
+.writing-label { margin-left: auto; margin-right: 8px; }
+#writing-mode {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: #5038a8;
+  background: #fff;
+  border: 1px solid #ded8f5;
+  border-radius: 7px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+#selection-preview { flex-wrap: wrap; }
+#selection-text { min-width: 40px; }
+#compose-hint { line-height: 1.3; }
+.compose-tools { gap: 10px; }
+.tool-link {
+  border: 0;
+  background: transparent;
+  color: #563bb5;
+  font: inherit;
+  font-weight: 500;
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+.tool-link:hover, #sketch-btn { background: #f1eeff; }
+.tool-link:disabled { opacity: .55; cursor: default; }
+#sketch-btn[aria-pressed="true"], #pins-toggle[aria-pressed="true"], .advance-sketch {
+  color: white;
+  background: #6043c7;
+}
+#pins, .coach-card, .coach-original { font-size: 13px; overflow-wrap: anywhere; }
+#pins { padding: 12px 16px; flex: 1; min-height: 0; overflow-y: auto; }
+#pins > p, #pins-list > p { font-size: 12px; color: #655f72; margin-bottom: 10px; }
+.coach-actions { flex-wrap: wrap; gap: 2px; margin-top: 5px; }
+.coach-card {
+  padding: 10px 11px 7px;
+  margin-top: 9px;
+  border: 1px solid #e3dff1;
+  border-radius: 10px;
+}
+.coach-card h4, .coach-original summary { color: #5740aa; font-weight: 600; font-size: 12px; }
+.coach-original { margin-bottom: 8px; color: #625c75; }
+.coach-original summary { cursor: pointer; }
+.example-text { white-space: pre-wrap; margin-top: 6px; }
+.chat-message.assistant:has(.coach-card) { width: 100%; max-width: 100%; }
+.chat-welcome { padding: 12px 4px; color: #625c75; }
+.chat-welcome-hint { margin-top: 6px; }
+.chat-message { flex-shrink: 0; overflow-wrap: anywhere; }
+.chat-input-area { padding: 8px 12px 12px; }
+@media (max-height: 620px) {
+  .chat-panel { min-height: 240px; }
+  .panel-header { padding-block: 5px; }
+  header { padding-block: 6px; }
 }
 
 /* Whole doc context indicator */

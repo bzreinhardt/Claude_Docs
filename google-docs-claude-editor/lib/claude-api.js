@@ -1,4 +1,5 @@
 // Shared editing prompts for subscription clients and OpenRouter.
+import { CRITIQUE } from './writing.js';
 import { trySubscription } from './billing.js';
 import { withAttachments } from './attachments.js';
 
@@ -208,6 +209,8 @@ Guidelines:
 
 Return ONLY the JSON object, no other text.`;
 
+    if (options.mode !== 'editor') systemPrompt += '\n' + CRITIQUE;
+
     const userPrompt = `Please review the following document.
 
 Document Title: ${documentTitle}
@@ -274,7 +277,7 @@ Document Title: ${documentTitle}`;
 
 How to write the reply:
 - Answer what they actually said. If they pushed back and they're right, say so plainly and drop it; if they're not, explain why in a sentence or two.
-- If they asked a question, answer it concretely — propose specific wording when that's what would help.
+- ${options.mode === 'editor' ? 'Propose specific wording when helpful.' : CRITIQUE}
 - Read the passage in the context of the whole document above, not in isolation.
 - Keep it to a short margin comment: 1-4 sentences, no greeting, no sign-off, no restating their reply back to them.
 - Plain prose. No markdown headers, no bullet lists unless you are genuinely offering a short set of options.

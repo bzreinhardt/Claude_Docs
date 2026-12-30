@@ -1,5 +1,6 @@
 // Options Page Controller
 
+import { writingMode } from '../lib/writing.js';
 import { resolveModel } from '../lib/claude-api.js';
 import { ModelPicker } from '../lib/model-picker.js';
 import { callCompanion, geminiModels } from '../lib/billing.js';
@@ -36,6 +37,12 @@ class OptionsController {
     this.googleDisconnectBtn = document.getElementById('google-disconnect-btn');
     this.authIndicator = document.getElementById('auth-indicator');
     this.authText = document.getElementById('auth-text');
+    this.mode = document.getElementById('writing-mode');
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'sync' && changes.writingMode && this.mode.value === this.savedMode) {
+        this.mode.value = this.savedMode = writingMode(changes.writingMode.newValue);
+      }
+    });
     this.editingStyleRadios = document.querySelectorAll('input[name="editing-style"]');
     this.focusCheckboxes = document.querySelectorAll('input[name="focus"]');
 
@@ -105,6 +112,7 @@ class OptionsController {
       const settings = await chrome.storage.sync.get([
         'openrouterApiKey',
         'claudeModel',
+        'writingMode',
         'editingStyle',
         'focusAreas'
       ]);
@@ -115,6 +123,7 @@ class OptionsController {
       }
 
       this.modelPicker.value = settings.claudeModel;
+      this.mode.value = this.savedMode = writingMode(settings.writingMode);
 
       // Editing Style
       const style = settings.editingStyle || 'balanced';
@@ -170,10 +179,12 @@ class OptionsController {
       await chrome.storage.sync.set({
         ...(mode !== 'subscription' && { openrouterApiKey: apiKey }),
         claudeModel,
+        writingMode: this.mode.value,
         editingStyle,
         focusAreas
       });
       await chrome.storage.local.set({ billingMode: mode, fableIncluded: this.modelPicker.fable.checked });
+      this.savedMode = this.mode.value;
       this.modelPicker.billingEdited = false;
 
       this.showStatus('Settings saved successfully!', 'success');

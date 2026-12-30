@@ -3,6 +3,8 @@ import { conversationKey } from '../lib/chat-manager.js';
 import { REVIEWER_PERSONAS } from '../lib/claude-api.js';
 import { ModelPicker } from '../lib/model-picker.js';
 import { confirmReplacement, rewriteCard } from './rewrites.js';
+import { writingMode } from '../lib/writing.js';
+import { Coaching } from './coaching.js';
 import { AttachmentPanel } from './attachments.js';
 
 class SidebarController {
@@ -66,6 +68,10 @@ class SidebarController {
     this.chatInput = document.getElementById('chat-input');
     this.sendBtn = document.getElementById('send-btn');
     this.clearChatBtn = document.getElementById('clear-chat-btn');
+    this.modePicker = document.getElementById('writing-mode');
+    this.sketchBtn = document.getElementById('sketch-btn');
+    this.alternativesBtn = document.getElementById('alternatives');
+    this.coaching = new Coaching(this);
 
     // Selection elements
     this.getSelectionBtn = document.getElementById('get-selection-btn');
@@ -115,8 +121,44 @@ class SidebarController {
   }
 
   async loadModelSelection() {
-    const { claudeModel } = await chrome.storage.sync.get('claudeModel');
+    const { claudeModel, writingMode } = await chrome.storage.sync.get(['claudeModel', 'writingMode']);
+    this.setWritingMode(writingMode);
     this.modelPicker.value = claudeModel;
+  }
+
+  setWritingMode(mode) {
+    this.mode = this.modePicker.value = this.views.main.dataset.mode = writingMode(mode);
+    this.modePicker.title = {
+      coach: 'Examples on request. No edits to the draft.',
+      editor: 'Suggest edits in Docs or apply a preview.',
+      critic: 'Questions and feedback only.'
+    }[this.mode];
+    document.getElementById('direct-rewrite').close('cancel');
+    this.setSketch(false);
+    if (this.refineId) this.clearSelection();
+    if (this.history && !this.sendBtn.disabled) this.renderHistory(this.history);
+  }
+
+  setSketch(on) {
+    this.sketching = on;
+    this.sketchBtn.setAttribute('aria-pressed', String(on));
+    this.sketchBtn.textContent = on ? 'Sketch ×' : 'Sketch';
+    document.getElementById('compose-hint').textContent = on ? 'Start with the approach only'
+      : this.mode === 'critic' ? 'Feedback only' : 'For a passage, copy it and click T';
+    this.chatInput.placeholder = on ? 'What do you want to say?' : 'Ask about this draft…';
+    this.alternativesBtn.hidden = on || !!this.refineId;
+    document.getElementById('rewrite-selection').hidden = on || !!this.refineId;
+  }
+
+  composeAbout(text, instruction) {
+    this.clearSelection();
+    this.setSketch(false);
+    const start = [this.chatInput.value.trim(), instruction].filter(Boolean).join('\n');
+    this.chatInput.value = start + '\n\nReference for discussion:\n' + text;
+    this.chatInput.focus();
+    this.chatInput.setSelectionRange(start.length, start.length);
+    this.chatInput.scrollTop = 0;
+    this.autoResizeInput();
   }
 
   bindEvents() {
@@ -129,6 +171,26 @@ class SidebarController {
 
     // Panel toggle
     this.toggleSuggestionsBtn.addEventListener('click', () => this.toggleSuggestions());
+
+    this.modePicker.onchange = async () => {
+      const mode = this.modePicker.value;
+      try {
+        await chrome.storage.sync.set({ writingMode: mode });
+        if (this.mode !== mode) this.setWritingMode(mode);
+      } catch {
+        this.modePicker.value = this.mode;
+        this.chatStatus.textContent = 'Couldn’t save writing mode.';
+      }
+    };
+    this.sketchBtn.onclick = () => {
+      this.coaching.open(false);
+      if (this.refineId) this.clearSelection();
+      this.setSketch(!this.sketching);
+      this.chatInput.focus();
+    };
+    this.alternativesBtn.onclick = () => {
+      if (this.currentSelection) this.sendMessage({ task: 'alternatives' });
+    };
 
     // Chat events
     this.sendBtn.addEventListener('click', () => this.sendMessage());
@@ -163,6 +225,7 @@ class SidebarController {
 
     // Another window may have continued or cleared this chat.
     chrome.storage.onChanged.addListener((changes, namespace) => {
+      if (namespace === 'sync' && changes.writingMode) this.setWritingMode(changes.writingMode.newValue);
       if (namespace === 'local' && this.currentDocId && !this.sendBtn.disabled) {
         const key = conversationKey(this.currentDocId, this.currentTabId);
         const change = changes[`chat:${key}`];
@@ -259,6 +322,9 @@ class SidebarController {
         this.currentDocId = newDocId;
         this.currentTabId = newTabId;
         this.currentTabName = null;
+        this.history = [];
+        this.setSketch(false);
+        this.coaching.setDocument(newDocId);
         this.chatInput.value = '';
         this.autoResizeInput();
         this.clearSelection();
@@ -353,7 +419,7 @@ class SidebarController {
     };
     if (billingMode === 'preferred') chrome.runtime.onMessage.addListener(approve);
     try {
-      return await chrome.runtime.sendMessage({ ...message, requestId, model, billingMode, attachmentVersion });
+      return await chrome.runtime.sendMessage({ ...message, requestId, model, billingMode, attachmentVersion, writingMode: this.mode });
     } finally {
       if (billingMode === 'preferred') chrome.runtime.onMessage.removeListener(approve);
     }
@@ -1102,16 +1168,28 @@ Can you explain more about why this change would improve the document?`;
   setChatBusy(busy) {
     this.sendBtn.disabled = busy;
     this.clearChatBtn.disabled = busy;
-    this.chatMessages.querySelectorAll('.apply-rewrite, .refine-rewrite').forEach(btn => btn.disabled = busy);
+    this.alternativesBtn.disabled = busy;
+    this.sketchBtn.disabled = busy;
+    this.chatMessages.querySelectorAll('.apply-rewrite, .refine-rewrite, .advance-sketch').forEach(btn => btn.disabled = busy);
   }
 
   renderHistory(history) {
+    this.history = history;
     this.chatMessages.innerHTML = history.length ? '' : this.chatWelcome;
-    for (const { role, content, selection, edit } of history) {
+    if (!history.length) {
+      this.chatMessages.querySelector('.welcome-mode').textContent = {
+        coach: 'Ask for feedback, compare alternatives, or sketch a new passage. You decide what goes in the draft.',
+        critic: 'Ask what’s unclear, what a reader might question, or where the argument needs evidence.',
+        editor: 'Request a rewrite, refine the wording and apply a suggestion when ready.'
+      }[this.mode];
+    }
+    for (const [index, turn] of history.entries()) {
+      const { role, content, selection, edit } = turn;
       if (role === 'user') this.showQuestion(content, selection);
       else {
         const bubble = this.addMessageToUI(role, content);
-        if (edit) bubble.appendChild(rewriteCard(edit, {
+        this.coaching.decorate(bubble, turn, history[index - 1]?.selection, this.mode);
+        if (edit && this.mode === 'editor') bubble.appendChild(rewriteCard(edit, {
           refine: draft => this.refineRewrite(draft),
           apply: draft => this.applyRewrite(draft)
         }));
@@ -1121,6 +1199,7 @@ Can you explain more about why this change would improve the document?`;
   }
 
   refineRewrite(edit) {
+    this.setSketch(false);
     this.currentSelection = edit.original;
     this.refineId = edit.id;
     this.showSelectionPreview(edit.replacement);
@@ -1129,7 +1208,7 @@ Can you explain more about why this change would improve the document?`;
   }
 
   async applyRewrite(edit) {
-    if (this.sendBtn.disabled || !this.currentDocId) return;
+    if (this.mode !== 'editor' || this.sendBtn.disabled || !this.currentDocId) return;
     const version = this.documentVersion;
     const direct = edit.state === 'unsupported';
     const request = {
@@ -1183,16 +1262,21 @@ Can you explain more about why this change would improve the document?`;
     }
   }
 
-  async sendMessage() {
-    const message = this.chatInput.value.trim();
+  async sendMessage({ task = this.sketching ? 'approach' : null, sourceId, selection = this.currentSelection || null, prompt } = {}) {
+    const input = this.chatInput.value.trim();
+    const message = prompt || (task === 'alternatives' ? 'Show three alternatives.' + (input ? ' ' + input : '')
+      : input);
     if (!message || this.sendBtn.disabled || !this.currentDocId) return;
 
     const version = this.documentVersion;
-    const selection = this.currentSelection || null;
-    const refineId = this.refineId;
-    this.chatInput.value = '';
-    this.autoResizeInput();
-    this.clearSelection();
+    const refineId = task ? null : this.refineId;
+    this.coaching.open(false);
+    if (!sourceId) {
+      this.chatInput.value = '';
+      this.autoResizeInput();
+      this.clearSelection();
+      this.setSketch(false);
+    }
     this.chatStatus.textContent = '';
     this.chatMessages.querySelector('.chat-welcome')?.remove();
     this.showQuestion(message, selection);
@@ -1204,8 +1288,8 @@ Can you explain more about why this change would improve the document?`;
         type: 'sendChatMessage',
         docId: this.currentDocId,
         tabId: this.currentTabId,
-        message,
-        suggestions: this.suggestions,
+        message, task, sourceId,
+        suggestions: this.mode === 'editor' ? this.suggestions : [],
         selection,
         refineId,
         instructions: this.instructionsInput.value.trim() || null
@@ -1213,9 +1297,21 @@ Can you explain more about why this change would improve the document?`;
       if (version !== this.documentVersion) return;
       if (response.error) throw new Error(response.error);
       this.renderHistory(response.history);
+      this.chatMessages.lastElementChild?.scrollIntoView({ block: 'start' });
+      if (task && this.chatMessages.clientHeight < 250) this.suggestionsPanel.classList.add('collapsed');
       this.chatStatus.textContent = response.warning || '';
     } catch (error) {
       if (version !== this.documentVersion) return;
+      this.renderHistory(this.history || []);
+      if (!sourceId && !this.chatInput.value && !this.currentSelection) {
+        this.chatInput.value = input;
+        this.autoResizeInput();
+        if (selection) {
+          this.currentSelection = selection;
+          this.showSelectionPreview(selection);
+        }
+        this.setSketch(task === 'approach' && this.mode !== 'critic');
+      }
       this.chatStatus.textContent = `Message failed. ${error.message}`;
     } finally {
       loadingEl.remove();
@@ -1375,6 +1471,7 @@ Can you explain more about why this change would improve the document?`;
 
       if (version !== this.documentVersion) return;
       if (selectedText) {
+        this.coaching.open(false);
         this.refineId = null;
         this.currentSelection = selectedText;
         this.showSelectionPreview(selectedText);
@@ -1397,7 +1494,8 @@ Can you explain more about why this change would improve the document?`;
 
   showSelectionPreview(text) {
     this.selectionPreview.querySelector('.selection-label').textContent = this.refineId ? 'Refining' : 'Selected';
-    document.getElementById('rewrite-selection').hidden = !!this.refineId;
+    this.alternativesBtn.hidden = this.sketching || !!this.refineId;
+    document.getElementById('rewrite-selection').hidden = this.alternativesBtn.hidden;
     // Truncate if too long
     const displayText = text.length > 100 ? text.substring(0, 100) + '...' : text;
     this.selectionText.textContent = displayText;
@@ -1432,7 +1530,7 @@ Can you explain more about why this change would improve the document?`;
     this.currentSelection = '';
     this.selectionPreview.classList.add('hidden');
     this.getSelectionBtn.classList.remove('active');
-    this.chatInput.placeholder = 'Type a message...';
+    this.chatInput.placeholder = this.sketching ? 'What do you want to say?' : 'Ask about this draft…';
   }
 
   // Instructions methods

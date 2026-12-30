@@ -28,7 +28,7 @@
       </div>
 
       <!-- Main view when on Google Docs -->
-      <div id="main-view" class="view hidden">
+      <div id="main-view" class="view hidden" data-mode="coach">
         <div id="doc-info">
           <p class="doc-title"></p>
           <button type="button" id="attachments-btn" aria-haspopup="dialog" disabled>
@@ -42,8 +42,15 @@
         <!-- Suggestions Section -->
         <div class="panel suggestions-panel">
           <div class="panel-header" id="suggestions-header">
-            <h2>Suggestions <span id="suggestion-count"></span></h2>
-            <button id="toggle-suggestions-btn" class="icon-btn" title="Toggle suggestions">
+            <h2>Review <span id="suggestion-count"></span></h2>
+            <label class="writing-label">Writing mode
+              <select id="writing-mode" title="Change writing mode for all documents">
+              <option value="coach">Coach</option>
+              <option value="critic">Critic</option>
+              <option value="editor">Editor</option>
+              </select>
+            </label>
+            <button id="toggle-suggestions-btn" class="icon-btn" title="Toggle review panel">
               <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="6 9 12 15 18 9"></polyline>
               </svg>
@@ -90,8 +97,8 @@
                 <button id="get-suggestions-btn" class="primary-btn">
                   Get Edits
                 </button>
-                <button id="get-review-btn" class="primary-btn review-btn">
-                  Get Review
+                <button id="get-review-btn" class="primary-btn review-btn" title="Post margin comments in this Doc">
+                  Review in Doc
                 </button>
               </div>
               <div id="progress-section" class="hidden">
@@ -162,7 +169,7 @@
         <div class="panel chat-panel">
           <div class="panel-header">
             <h2>Chat</h2>
-            <span class="chat-storage" title="The last 20 exchanges, including selected passages, stay in this Chrome profile.">Saved locally per tab</span>
+            <button id="pins-toggle" class="tool-link" aria-pressed="false">Scratchpad</button>
             <button id="clear-chat-btn" class="icon-btn" title="Clear saved chat for this Docs tab" aria-label="Clear saved chat for this Docs tab">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="3 6 5 6 21 6"></polyline>
@@ -171,15 +178,23 @@
             </button>
           </div>
 
+          <div id="pins" class="hidden">
+            <p>Saved on this device for this Doc. Pins stay here when you clear chat. Use Discuss to include one in a message.</p>
+            <div id="pins-list"></div>
+          </div>
           <div id="chat-messages" class="chat-messages">
             <div class="chat-welcome">
-              <p>Ask about this draft or request a rewrite. Preview and refine the wording before applying a suggestion.</p>
-              <p class="chat-welcome-hint">Chat remembers the last 20 exchanges in this Docs tab. Use the trash button to start over.</p>
+              <p class="welcome-mode"></p>
+              <p class="chat-welcome-hint">The last 20 exchanges are saved locally for this tab.</p>
             </div>
           </div>
 
           <p id="chat-status" role="status"></p>
           <div class="chat-input-area">
+            <div class="compose-tools">
+              <button id="sketch-btn" aria-pressed="false" class="tool-link" title="Begin with an approach. Ask for an outline or example when ready.">Sketch</button>
+              <span id="compose-hint"></span>
+            </div>
             <div class="chat-input-row">
               <button id="get-selection-btn" class="selection-btn" title="Copy a passage in Docs, then click to use it in chat" aria-label="Use copied passage">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -198,6 +213,7 @@
             <div id="selection-preview" class="selection-preview hidden">
               <span class="selection-label">Selected:</span>
               <span id="selection-text" class="selection-text"></span>
+              <button id="alternatives" class="small-btn" title="Send the passage and any message for three alternatives">Alternatives</button>
               <button id="rewrite-selection" class="small-btn secondary">Rewrite</button>
               <button id="clear-selection-btn" class="clear-selection-btn" title="Clear selection">&times;</button>
             </div>

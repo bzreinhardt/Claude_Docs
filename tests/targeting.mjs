@@ -74,7 +74,7 @@ test('the worker posts edits and reviews only for verified text on the requested
       onMessage: { addListener(fn) { handler = fn; } }, onInstalled: { addListener() {} },
       sendMessage: async () => {}
     },
-    storage: { sync: { async get() { return {}; } }, local: {
+    storage: { sync: { async get() { return {writingMode:'editor'}; } }, local: {
       async get() { return {}; }, async set() {}
     } }
   };

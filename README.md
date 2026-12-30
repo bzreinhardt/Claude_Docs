@@ -11,6 +11,7 @@ A Chrome and Brave extension for editing, reviewing, and discussing Google Docs 
 - **Comments**: Explains each suggested edit as a reply inside the suggestion's own thread (same margin card as the change, via the preview `AddCommentReplyRequest` with `suggestionId`); falls back to a comment anchored to the passage, then to Drive API quoted comments
 - **Clear AI Attribution**: Suggestions and comments are authored by your Google account (that's how OAuth works), so every comment is prefixed with the AI that wrote it (e.g. "🤖 Claude (AI)") to make its origin unmistakable to collaborators
 - **High-Level Feedback**: Alongside concrete edits, the edit pass posts an overall assessment as a comment at the top of the doc, plus passage-anchored feedback comments (structure, argument, flow) that don't propose a specific text change
+- **Writing modes** — Coach offers alternatives and step-by-step sketches, Critic focuses on feedback, and Editor enables changes to the draft.
 - **Chat** — Ask questions, refine a rewrite in conversation and apply the version you choose as a suggested edit.
 - **Attachments**: Give the model instructions, examples or other material from files and Google Docs. Each Doc has its own set.
 - **Selection Support**: Select text and ask about specific passages, always with the whole document as context
@@ -143,7 +144,18 @@ For example, attach the application guidelines and a successful proposal. Ask �
 - **Text only** — Images, layout and scans are not included. Use OCR on scanned documents first. Check the preview for columns, tables and PDFs with a mix of text and scans.
 - **Scope** — Saved text is local to this browser profile and shared across tabs of the current Doc. Checked filenames, notes and text go to the selected model with every chat, edit, review and comment reply, including any paid retry you approve. Importing a file makes no model request. Attachments do not go into global writing samples or style learning. Removing one stops future inclusion. Previous answers may still mention it in chat history or posted comments.
 
-### Getting Suggestions
+### Choosing how much help to get
+
+Set **Writing mode** in the sidebar or Settings. The choice applies to all Docs. Existing chat history survives a mode change. **Review in Doc** posts margin comments in all modes, and replies post when you request them.
+
+- **Coach** (default) discusses your draft and offers example wording on request. Copy a passage in Docs, click **T**, optionally add a direction, then click **Alternatives** to send it for three versions. Compare them with **Your original**. Use **Discuss** or **Another version** to prepare a follow-up you can edit before sending.
+- **Sketch** starts with your goal. Click **Sketch**, explain what the passage should accomplish, and send. Ask for **Build outline** and then **Show example** only if helpful. Each step makes a separate model request. You can continue an earlier sketch from its card in chat.
+- **Critic** asks the model for questions and feedback only. The plugin disables writing tools and draft changes. Model wording is guided by instructions, so a response can still contain an example.
+- **Editor** enables Get Edits and actionable rewrite previews. Only this mode can apply edits, including previously saved previews.
+
+Use **Pin** to keep an alternative or reply in the **Scratchpad** across all tabs of this Doc. Pins stay in this browser profile until you remove them, including after clearing chat. The scratchpad is never automatically sent to a model. The original exchange may still be in chat history. **Discuss** puts the text into the composer for your next message.
+
+### Getting Suggestions (Editor mode)
 
 1. Open a Google Doc
 2. Open the extension sidebar
@@ -155,7 +167,7 @@ For example, attach the application guidelines and a successful proposal. Ask �
 
 1. Pick a **Reviewer** persona in the sidebar (e.g. Tough editor, Target reader)
 2. Optionally add feedback instructions ("focus on the argument in section 2")
-3. Click **Get Review**
+3. Click **Review in Doc**
 4. The model reads the whole document and returns an overall assessment (summary, what's working, biggest opportunities) in the sidebar
 5. Margin comments (praise, questions, confusion, suggestions, pushback) are added as Google Docs comments anchored to the relevant passages — click a quote in the sidebar to jump to it
 
@@ -167,7 +179,7 @@ including selected passages and proposed rewrites, are saved locally in this Chr
 with your next question. The extension fetches the active draft again for each turn.
 The trash button clears only the current Docs tab's chat.
 
-### Rewriting a passage in chat
+### Rewriting a passage in chat (Editor mode)
 
 Ask for a rewrite in **Chat**, for example “Shorten the opening paragraph by a third.” To pick the exact passage, copy it in Docs and click the **T** button by the message box. **Rewrite** fills in a starting prompt you can change before sending.
 
