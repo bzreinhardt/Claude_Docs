@@ -1205,6 +1205,27 @@ main {
 #tool-content .reader-comparison h3 { margin: 0 0 5px; }
 .past-review { background: #f7f6fb; }
 .past-review[open] > summary { margin-bottom: 8px; }
+#tool-content .round-context { margin-top: 8px; }
+.round-context p, .round-summary, .past-review li { margin-top: 6px; }
+#tool-content .round-group > summary { font-size: 13px; font-weight: 600; color: #5541a5; }
+#tool-content .round-group.addressed > summary { color: #116b62; }
+#tool-content .round-group.dismissed > summary { color: #645e73; }
+.round-group { margin-top: 14px; }
+.round-issue {
+  border: 1px solid #e3dff1;
+  padding: 10px 10px 4px;
+  border-radius: 9px;
+  margin: 7px 0;
+}
+.round-issue > strong { display: block; font-weight: 600; }
+.round-issue p, .round-issue details { margin-top: 5px; }
+.round-issue blockquote { margin-top: 6px; border-left: 2px solid #b9afd9; padding-left: 8px; color: #655f72; }
+.regression { color: #9a4519; margin-bottom: 5px; }
+.round-before, .round-after { padding: 7px; border-radius: 6px; }
+.round-before { background: #fceeee; color: #793835; }
+.round-after { background: #ddf6ee; color: #185245; }
+.round-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 5px; }
+.track-point { margin-left: 3px; font-size: 11px; }
 #report-body { overflow-y: auto; min-height: 0; }
 .comparison-credit { margin: 6px 0; font-weight: 500; color: #14655f; }
 .comparison-section { border-top: 1px solid #d8eae8; padding: 12px 0; }

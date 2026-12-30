@@ -422,6 +422,7 @@ class SidebarController {
         return;
       }
       const action = {
+        reviewRound: 'iterative review, including prior feedback and changed excerpts,',
         blindRead: 'blind test with the active tab’s text only',
         compareIntent: 'comparison with your intent and the saved reading only',
         multiReview: comparison ? 'comparison of the completed reviews' : 'independent review',
@@ -558,6 +559,7 @@ class SidebarController {
     review.overall.improvements.forEach(s => {
       const li = document.createElement('li');
       li.textContent = s;
+      this.reviewTools.trackButton(li, s);
       this.reviewImprovements.appendChild(li);
     });
     this.reviewImprovementsBlock.classList.toggle('hidden', review.overall.improvements.length === 0);
@@ -602,6 +604,10 @@ class SidebarController {
       ${quoteHtml}
       <div class="review-comment-text">${this.escapeHtml(comment.comment)}</div>
     `;
+
+    if (comment.kind !== 'praise') {
+      this.reviewTools.trackButton(card, comment.comment, comment.quote);
+    }
 
     // Click anywhere on the card to jump to that passage in the doc
     if (comment.quote) {

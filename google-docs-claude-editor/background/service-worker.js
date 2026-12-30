@@ -11,6 +11,7 @@ import { ChatManager, conversationKey } from '../lib/chat-manager.js';
 import { applyChatEdit, parseChatReply } from '../lib/chat-edits.js';
 import { currentWritingMode, requireEditor, prepareSketch, parseWritingReply } from '../lib/writing.js';
 import { readBlind, compareIntent } from '../lib/reader.js';
+import { reviewRound, setDecision, trackIssue } from '../lib/review-rounds.js';
 import { updateRecord } from '../lib/review-records.js';
 import { compareReviews } from '../lib/multi-review.js';
 import { StyleManager } from '../lib/style-manager.js';
@@ -923,6 +924,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     switch (message.type) {
       case 'getSuggestions':
         return await getSuggestions(message.docId, message.tabId, message);
+
+      case 'reviewRound':
+        return updateRecord(chatManager, 'rounds', message, async record => {
+          const client = await initClaudeApi(message);
+          const draft = await readDraft(message);
+          return reviewRound(client, record, draft, message);
+        });
+
+      case 'trackIssue':
+        return updateRecord(chatManager, 'rounds', message,
+          record => trackIssue(record, message.point, message.quote));
+
+      case 'reviewDecision':
+        return updateRecord(chatManager, 'rounds', message,
+          record => setDecision(record, message.issueId, message.dismissed));
+
+      case 'clearRounds':
+        return updateRecord(chatManager, 'rounds', message);
 
       case 'blindRead':
         return updateRecord(chatManager, 'reader', message, async record => {

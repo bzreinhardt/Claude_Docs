@@ -103,6 +103,7 @@
               </div>
               <button id="multi-review" class="primary-btn">Multi-model review…</button>
               <div class="review-tools-row">
+                <button id="rounds-open" class="tool-link" aria-haspopup="dialog">Iterative review</button>
                 <button id="reader-open" class="tool-link" aria-haspopup="dialog">Comprehension test</button>
               </div>
               <button id="reopen-report" class="tool-link hidden">View comparison</button>
@@ -271,7 +272,7 @@
   <dialog id="attachments" aria-labelledby="attachments-title">
     <div class="attachment-body">
       <h2 id="attachments-title">Attachments</h2>
-      <p class="attachment-hint">Saved locally for all tabs of this Doc. Checked files send their names, notes and text with chat, edits, reviews and comment replies.</p>
+      <p class="attachment-hint">Saved locally for all tabs of this Doc. Checked files send their names, notes and text with chat, edits, reviews and comment replies. Comprehension tests exclude files.</p>
       <button type="button" id="choose-files">
         <strong>Choose files or drop them here</strong>
         <span>PDF, Word, Markdown or text · 5 MB each</span>
