@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DocumentParser } from '../google-docs-claude-editor/lib/document-parser.js';
 import { GoogleDocsAPI } from '../google-docs-claude-editor/lib/google-api.js';
+import { ClaudeAPI } from '../google-docs-claude-editor/lib/claude-api.js';
 import { ChatManager } from '../google-docs-claude-editor/lib/chat-manager.js';
 
 function tab(tabId, text, childTabs = []) {
@@ -62,4 +63,55 @@ test('batch writes require the known revision and advance only their own chain',
     {requiredRevisionId:'r1',writeMode:'SUGGEST'}, {requiredRevisionId:'r2'}, {requiredRevisionId:'r1'}
   ]);
   assert.throws(() => api.atRevision('doc', null), /verify/);
+});
+
+test('the worker posts edits and reviews only for verified text on the requested nested tab', async t => {
+  const writes = [];
+  const prompts = [];
+  let handler;
+  globalThis.chrome = {
+    runtime: {
+      onMessage: { addListener(fn) { handler = fn; } }, onInstalled: { addListener() {} },
+      sendMessage: async () => {}
+    },
+    storage: { sync: { async get() { return {}; } }, local: {
+      async get() { return {}; }, async set() {}
+    } }
+  };
+  t.after(() => { delete globalThis.chrome; });
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(console, 'error', () => {});
+  const doc = {revisionId:'rev', tabs:[tab('t.0','Other tab', [tab('t.nested','cost 12, cost 16.')])]};
+  t.mock.method(GoogleDocsAPI.prototype, 'authenticate', async () => {});
+  t.mock.method(GoogleDocsAPI.prototype, 'getDocument', async () => doc);
+  t.mock.method(GoogleDocsAPI.prototype, 'apiRequest', async (url, options) => {
+    writes.push(JSON.parse(options.body));
+    return {writeControl:{requiredRevisionId:'next'},suggestionResponses:[{createdSuggestionIds:['s']}]};
+  });
+  t.mock.method(ClaudeAPI.prototype,'getEditingSuggestions',async text => {
+    prompts.push(text);
+    const suggestion = {type:'replace',original_text:'cost',suggested_text:'price',explanation:'Clarify'};
+    return {suggestions:[suggestion,{...suggestion,context_after:' 16.'}]};
+  });
+  t.mock.method(ClaudeAPI.prototype,'getDocumentReview',async text => {
+    prompts.push(text);
+    return {comments:[{quote:'cost',comment:'Ambiguous'}, {quote:'cost 12',comment:'Unique'}]};
+  });
+  await import('../google-docs-claude-editor/background/service-worker.js?targeting');
+  const send = (type, tabId = 't.nested') => new Promise(resolve =>
+    handler({type,docId:'test',tabId}, {}, resolve));
+  const edits = await send('getSuggestions');
+  assert.equal(edits.docWrite?.skipped, 1, edits.error);
+  assert.equal(edits.docWrite.suggested,1);
+  assert.deepEqual(writes[0].requests[0].deleteContentRange.range, {startIndex:10,endIndex:14,tabId:'t.nested'});
+  assert.equal(writes[1].writeControl.requiredRevisionId,'next');
+  const review = await send('getReview');
+  assert.deepEqual(review.review.comments.map(c=>c.posted),[false,true]);
+  assert.equal(writes[2].requests[0].insertComment.range.tabId,'t.nested');
+  for (const type of ['getReview','getSuggestions','sendChatMessage']) {
+    assert.match((await send(type,'t.removed')).error, /requested Docs tab/);
+  }
+  assert.deepEqual(prompts,['cost 12, cost 16.','cost 12, cost 16.']);
+  assert.equal(writes.length,3);
 });
