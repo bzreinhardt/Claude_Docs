@@ -16,6 +16,8 @@ A Chrome and Brave extension for editing, reviewing, and discussing Google Docs 
 - **Attachments**: Give the model instructions, examples or other material from files and Google Docs. Each Doc has its own set.
 - **Selection Support**: Select text and ask about specific passages, always with the whole document as context
 - **Comment Threads**: Ask the AI to answer a reply in a margin thread you or the AI started
+- **Iterative review** — Track criticism across drafts, check the changed passages and reopen decisions. The report stays in the sidebar.
+- **Comprehension test** — Get a first impression from a reader who sees only the current tab’s text. Compare the reading with what you meant to communicate in a separate step.
 - **Multi-model review** — Compare two or three independent reviews in the sidebar. Expand each reviewer’s feedback to check the synthesis.
 - **Multi-Tab Support**: Works with Google Docs' tab feature (multiple tabs within a single document)
 
@@ -143,7 +145,7 @@ For example, attach the application guidelines and a successful proposal. Ask �
 - **Files** — UTF-8 text and Markdown open directly. PDF, DOCX and DOC use the updated Mac companion in step 4. Files can be up to 5 MB each. Checked files can total up to 100,000 characters. Uncheck files or use excerpts for smaller model context windows.
 - **Google Docs** — Paste a link and click **Add Doc**. The Google account connected to the extension must be able to read it. A link with `?tab=` imports that tab. A link without a tab imports the body text of all tabs, including nested tabs. Use **Refresh** and **Save** to update this local copy.
 - **Text only** — Images, layout and scans are not included. Use OCR on scanned documents first. Check the preview for columns, tables and PDFs with a mix of text and scans.
-- **Scope** — Saved text is local to this browser profile and shared across tabs of the current Doc. Checked filenames, notes and text go to the selected model with every chat, edit, review and comment reply, including any paid retry you approve. Importing a file makes no model request. Attachments do not go into global writing samples or style learning. Removing one stops future inclusion. Previous answers may still mention it in chat history or posted comments.
+- **Scope** — Saved text is local to this browser profile and shared across tabs of the current Doc. Checked filenames, notes and text go to the selected model with chat, edits, single and multi-model reviews, iterative reviews and comment replies, including any paid retry you approve. Comprehension tests and intent comparisons exclude attachments. Importing a file makes no model request. Attachments do not go into global writing samples or style learning. Removing one stops future inclusion. Previous answers may still mention it in chat history or posted comments.
 
 ### Choosing how much help to get
 
@@ -179,6 +181,26 @@ Choose the reviewer persona and any feedback instructions, then click **Multi-mo
 The comparison model gets the completed reviews in a separate request. Those reviews can contain quotes and details from the draft. The comparison request excludes the original draft, attachments and chat history. Two reviewers use up to three model calls. Three reviewers use up to four. Subscription preferred asks separately for each paid retry. No panel action posts comments or changes your Doc.
 
 Use the reviewer numbers under each observation to check the individual reports. If fewer than two respond, the chosen comparison model fails, or the comparison cannot be read, the completed reviews are still available. **View comparison** reopens the report until you leave this Docs tab, close the sidebar or replace it with another report. The report is kept in memory.
+
+### Reviewing successive drafts
+
+Choose a model and reviewer persona. Open **Iterative review → Start first round**. You can also choose **Track** on an improvement or critical comment from a single or multi-model review. Tracking a point saves it locally for the next round and makes no model request.
+
+Revise the text in Docs, then choose **Review revision**. The reviewer checks previous concerns, including earlier fixes that may have regressed, and identifies new ones. Expand **What changed** for paragraph comparisons. The plugin groups issues by status and keeps the previous round if a response omits or misidentifies a tracked issue. The status is the model’s judgment. Check its explanation against the passages.
+
+Choose **Won’t change** to set aside a concern or **Reopen** to check it again. A dismissed issue stays in its own list. The reviewer receives the text of declined points to avoid repeating them. A model might still raise a similar concern in different words. An unchanged draft skips the model request unless you’ve tracked or reopened feedback.
+
+A round sends the current tab’s text without pending suggestions, the chosen persona, feedback instructions, checked attachments, tracked and declined feedback, and up to 12 changed excerpts (1,200 characters per side). Excerpts may contain text you removed. Each round uses the selected model and billing mode and posts nothing in the Doc.
+
+Local storage holds the most recent reviewed text, comparison excerpts, decisions and up to five rounds of feedback for each Docs tab. **Clear rounds and decisions…** removes that record. Clearing chat and closing the sidebar leave it intact.
+
+### Checking what a reader understands
+
+Open **Comprehension test**. Optionally write down the intended audience, takeaway and desired action, then click **Run blind test**. The selected model sees only the active tab’s text without pending suggestions. The plugin leaves out the document title, other tabs, attachments, feedback instructions, writing samples, chat, earlier readings and your intent. This action makes one request and posts nothing.
+
+Read the interpretation, including what the reader found unclear. **Compare** sends only your stated intent and the latest reading for a separate assessment of what came through, what was missed and what the reader inferred. It does not fetch the document again. After revising, choose **Test again** for a new blind reading. Open **Previous reading** to check what changed. Each step uses the selected model and billing mode.
+
+The two most recent readings and any comparisons, including submitted intent, stay in local browser storage per Docs tab. Unsubmitted intent disappears when the dialog closes. **Clear saved readings…** removes these results without affecting chat or the document.
 
 ### Continuing a chat
 
@@ -217,7 +239,7 @@ while a reply is being generated, check again to review the latest response.
 
 ### Choosing a Model
 
-Use **Model** in the sidebar to switch immediately, or choose a model in Settings and click **Save Settings**. The choice applies to edits, single reviews, comment replies, and chat. The multi-model dialog has its own choices.
+Use **Model** in the sidebar to switch immediately, or choose a model in Settings and click **Save Settings**. The choice applies to edits, single and iterative reviews, comprehension tests, comment replies, and chat. The multi-model dialog has its own choices.
 
 - Choose a version such as **Claude Opus 5.6** to keep using that model. Refreshing the list preserves your selection.
 - Choose **Claude Opus Latest** or another **Latest** entry to let [OpenRouter follow new versions](https://openrouter.ai/docs/guides/features/latest-resolution) in that family. Settings shows the current catalog target. Account restrictions can affect which version serves a request, and prices can change.

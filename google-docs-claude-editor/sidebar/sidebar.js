@@ -4,6 +4,7 @@ import { REVIEWER_PERSONAS } from '../lib/claude-api.js';
 import { ModelPicker } from '../lib/model-picker.js';
 import { confirmReplacement, rewriteCard } from './rewrites.js';
 import { writingMode } from '../lib/writing.js';
+import { ReviewTools } from './review-tools.js';
 import { MultiReview } from './multi-review.js';
 import { Coaching } from './coaching.js';
 import { AttachmentPanel } from './attachments.js';
@@ -93,6 +94,7 @@ class SidebarController {
 
     // Review elements
     this.getReviewBtn = document.getElementById('get-review-btn');
+    this.reviewTools = new ReviewTools(this);
     this.multiReview = new MultiReview(this);
     this.reviewSection = document.getElementById('review-section');
     this.reviewPersonaBadge = document.getElementById('review-persona-badge');
@@ -306,6 +308,7 @@ class SidebarController {
         document.getElementById('direct-rewrite').close('cancel');
         this.attachments.setDocument(null);
         this.multiReview.reset();
+        this.reviewTools.reset();
         this.currentDocId = null;
         this.documentVersion++;
         this.showView('notDocs');
@@ -342,6 +345,7 @@ class SidebarController {
         this.noSuggestions.classList.add('hidden');
         this.clearReview();
         this.multiReview.reset();
+        this.reviewTools.reset();
         this.resetCommentReplies();
         this.suggestionsPanel.querySelector('.panel-content').scrollTop = 0;
         this.instructionsInput.value = '';
@@ -392,13 +396,14 @@ class SidebarController {
 
   async requestModel(message) {
     const version = this.documentVersion;
-    const { attachmentVersion, count } = this.attachments.snapshot(message.docId);
+    const reader = message.type === 'blindRead' || message.type === 'compareIntent';
+    const { attachmentVersion, count } = reader ? { count: 0 } : this.attachments.snapshot(message.docId);
     const requestId = crypto.randomUUID();
     const model = this.modelPicker.value;
     const billingMode = this.modelPicker.billing.value;
     const dialog = document.getElementById('paid-retry');
     const stillCurrent = () => version === this.documentVersion &&
-      this.attachments.isCurrent(message.docId, attachmentVersion) &&
+      (reader || this.attachments.isCurrent(message.docId, attachmentVersion)) &&
       model === this.modelPicker.value && this.modelPicker.billing.value === 'preferred';
     // Only the window that started this particular action may authorize it.
     const panel = message.type === 'multiReview';
@@ -417,13 +422,16 @@ class SidebarController {
         return;
       }
       const action = {
+        reviewRound: 'iterative review, including prior feedback and changed excerpts,',
+        blindRead: 'blind test with the active tab’s text only',
+        compareIntent: 'comparison with your intent and the saved reading only',
         multiReview: comparison ? 'comparison of the completed reviews' : 'independent review',
         getReview: 'review', getSuggestions: 'edit request',
         replyToCommentThread: 'comment reply', sendChatMessage: 'chat message'
       }[message.type];
       const attached = count ? `, including ${count} attachment${count > 1 ? 's' : ''},` : '';
       const label = panel ? this.multiReview.labels.get(event.model) : this.modelSelect.selectedOptions[0].textContent;
-      const context = comparison ? '' : ' and its document context' + attached;
+      const context = comparison || reader ? '' : ' and its document context' + attached;
       document.getElementById('paid-retry-detail').textContent =
         `Send this ${action}${context} to ${label} through OpenRouter? This uses paid credits for one request.`;
       dialog.returnValue = 'cancel';
@@ -551,6 +559,7 @@ class SidebarController {
     review.overall.improvements.forEach(s => {
       const li = document.createElement('li');
       li.textContent = s;
+      this.reviewTools.trackButton(li, s);
       this.reviewImprovements.appendChild(li);
     });
     this.reviewImprovementsBlock.classList.toggle('hidden', review.overall.improvements.length === 0);
@@ -595,6 +604,10 @@ class SidebarController {
       ${quoteHtml}
       <div class="review-comment-text">${this.escapeHtml(comment.comment)}</div>
     `;
+
+    if (comment.kind !== 'praise') {
+      this.reviewTools.trackButton(card, comment.comment, comment.quote);
+    }
 
     // Click anywhere on the card to jump to that passage in the doc
     if (comment.quote) {

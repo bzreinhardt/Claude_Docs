@@ -168,7 +168,10 @@ export class MultiReview {
         if (!review.overall[key].length) continue;
         add(details, 'h4', label);
         const list = add(details, 'ul', '');
-        for (const point of review.overall[key]) add(list, 'li', point);
+        for (const point of review.overall[key]) {
+          const li = add(list, 'li', point);
+          if (key === 'improvements') this.sidebar.reviewTools.trackButton(li, point);
+        }
       }
       for (const comment of review.comments) details.append(this.sidebar.createReviewCommentCard(comment));
       details.open = completed === 1;
