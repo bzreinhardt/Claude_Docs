@@ -4,6 +4,7 @@ import { REVIEWER_PERSONAS } from '../lib/claude-api.js';
 import { ModelPicker } from '../lib/model-picker.js';
 import { confirmReplacement, rewriteCard } from './rewrites.js';
 import { writingMode } from '../lib/writing.js';
+import { MultiReview } from './multi-review.js';
 import { Coaching } from './coaching.js';
 import { AttachmentPanel } from './attachments.js';
 
@@ -92,6 +93,7 @@ class SidebarController {
 
     // Review elements
     this.getReviewBtn = document.getElementById('get-review-btn');
+    this.multiReview = new MultiReview(this);
     this.reviewSection = document.getElementById('review-section');
     this.reviewPersonaBadge = document.getElementById('review-persona-badge');
     this.reviewSummary = document.getElementById('review-summary');
@@ -303,6 +305,9 @@ class SidebarController {
         document.getElementById('paid-retry').close('cancel');
         document.getElementById('direct-rewrite').close('cancel');
         this.attachments.setDocument(null);
+        this.multiReview.reset();
+        this.currentDocId = null;
+        this.documentVersion++;
         this.showView('notDocs');
         return;
       }
@@ -336,6 +341,7 @@ class SidebarController {
         this.suggestionsList.replaceChildren();
         this.noSuggestions.classList.add('hidden');
         this.clearReview();
+        this.multiReview.reset();
         this.resetCommentReplies();
         this.suggestionsPanel.querySelector('.panel-content').scrollTop = 0;
         this.instructionsInput.value = '';
@@ -395,19 +401,31 @@ class SidebarController {
       this.attachments.isCurrent(message.docId, attachmentVersion) &&
       model === this.modelPicker.value && this.modelPicker.billing.value === 'preferred';
     // Only the window that started this particular action may authorize it.
+    const panel = message.type === 'multiReview';
     const approve = (event, sender, respond) => {
+      if (panel && event.type === 'panelProgress' && event.requestId === requestId && version === this.documentVersion) {
+        this.updateProgress(event.progress, event.text);
+        return;
+      }
       if (event.type !== 'confirmOpenRouter' || event.requestId !== requestId) return;
-      if (!stillCurrent() || event.model !== model || dialog.open || document.hidden) {
+      const comparison = panel && event.phase === 'comparison';
+      const allowed = panel
+        ? (comparison ? event.model === message.lead : event.phase === 'review' && message.models.includes(event.model))
+        : event.model === model;
+      if (!stillCurrent() || !allowed || dialog.open || document.hidden) {
         respond({ approved: false });
         return;
       }
       const action = {
+        multiReview: comparison ? 'comparison of the completed reviews' : 'independent review',
         getReview: 'review', getSuggestions: 'edit request',
         replyToCommentThread: 'comment reply', sendChatMessage: 'chat message'
       }[message.type];
       const attached = count ? `, including ${count} attachment${count > 1 ? 's' : ''},` : '';
+      const label = panel ? this.multiReview.labels.get(event.model) : this.modelSelect.selectedOptions[0].textContent;
+      const context = comparison ? '' : ' and its document context' + attached;
       document.getElementById('paid-retry-detail').textContent =
-        `Send this ${action} and its document context${attached} to ${this.modelSelect.selectedOptions[0].textContent} through OpenRouter? This uses paid credits for one request.`;
+        `Send this ${action}${context} to ${label} through OpenRouter? This uses paid credits for one request.`;
       dialog.returnValue = 'cancel';
       const timer = setTimeout(() => dialog.close('cancel'), 25000);
       dialog.addEventListener('close', () => {
@@ -417,11 +435,11 @@ class SidebarController {
       dialog.showModal();
       return true;
     };
-    if (billingMode === 'preferred') chrome.runtime.onMessage.addListener(approve);
+    if (panel || billingMode === 'preferred') chrome.runtime.onMessage.addListener(approve);
     try {
       return await chrome.runtime.sendMessage({ ...message, requestId, model, billingMode, attachmentVersion, writingMode: this.mode });
     } finally {
-      if (billingMode === 'preferred') chrome.runtime.onMessage.removeListener(approve);
+      if (panel || billingMode === 'preferred') chrome.runtime.onMessage.removeListener(approve);
     }
   }
 
@@ -429,7 +447,7 @@ class SidebarController {
     const version = this.documentVersion;
     try {
       this.getSuggestionsBtn.disabled = true;
-      this.getReviewBtn.disabled = true;
+      this.multiReview.button.disabled = this.getReviewBtn.disabled = true;
       this.progressSection.classList.remove('hidden');
       this.suggestionsSection.classList.add('hidden');
       this.noSuggestions.classList.add('hidden');
@@ -462,7 +480,7 @@ class SidebarController {
       this.showError(error.message);
     } finally {
       this.getSuggestionsBtn.disabled = false;
-      this.getReviewBtn.disabled = false;
+      this.multiReview.button.disabled = this.getReviewBtn.disabled = false;
       this.progressSection.classList.add('hidden');
     }
   }
@@ -477,7 +495,7 @@ class SidebarController {
   async getReview() {
     const version = this.documentVersion;
     try {
-      this.getReviewBtn.disabled = true;
+      this.multiReview.button.disabled = this.getReviewBtn.disabled = true;
       this.getSuggestionsBtn.disabled = true;
       this.progressSection.classList.remove('hidden');
       this.reviewSection.classList.add('hidden');
@@ -508,7 +526,7 @@ class SidebarController {
       console.error('Error getting review:', error);
       this.showError(error.message);
     } finally {
-      this.getReviewBtn.disabled = false;
+      this.multiReview.button.disabled = this.getReviewBtn.disabled = false;
       this.getSuggestionsBtn.disabled = false;
       this.progressSection.classList.add('hidden');
     }

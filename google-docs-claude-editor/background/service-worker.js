@@ -10,6 +10,7 @@ import { DocumentParser } from '../lib/document-parser.js';
 import { ChatManager, conversationKey } from '../lib/chat-manager.js';
 import { applyChatEdit, parseChatReply } from '../lib/chat-edits.js';
 import { currentWritingMode, requireEditor, prepareSketch, parseWritingReply } from '../lib/writing.js';
+import { compareReviews } from '../lib/multi-review.js';
 import { StyleManager } from '../lib/style-manager.js';
 
 // Initialize API clients
@@ -136,7 +137,7 @@ async function initClaudeApi(request = {}) {
   const keys = ['billingMode', 'fableIncluded'];
   const fileKey = attachmentKey(request.docId);
   if (request.attachmentVersion !== undefined) keys.push(fileKey);
-  if (model.startsWith('~')) keys.push(CATALOG_KEY);
+  if (model.startsWith('~') || request.type === 'multiReview') keys.push(CATALOG_KEY);
   const local = await chrome.storage.local.get(keys);
   const mode = billingMode(local.billingMode);
   const files = selectedAttachments(local[fileKey], request.attachmentVersion);
@@ -147,10 +148,10 @@ async function initClaudeApi(request = {}) {
     throw new Error('Add your OpenRouter API key in Settings or choose Subscription only.');
   }
   // Background operations (style learning) have no user to ask for a paid retry.
-  const approveRetry = request.requestId && mode === 'preferred' ? async () => {
+  const approveRetry = request.requestId && mode === 'preferred' ? async (target = model, phase) => {
     if (!openrouterApiKey) throw new Error('Subscription limit reached. No OpenRouter key is configured.');
     const reply = await chrome.runtime.sendMessage({
-      type: 'confirmOpenRouter', requestId: request.requestId, model
+      type: 'confirmOpenRouter', requestId: request.requestId, model: target, ...(phase && { phase })
     }).catch(() => null);
     if (reply?.approved !== true) return false;
     const current = await chrome.storage.local.get(['billingMode', fileKey]);
@@ -495,17 +496,31 @@ async function getReview(docId, tabId, request) {
       return { error: 'Document is empty' };
     }
 
-    sendProgress(45, 'Reading like a human reviewer...');
+    const multi = request.type === 'multiReview';
+    if (!multi) sendProgress(45, 'Reading like a human reviewer...');
 
     const styleContext = await styleManager.buildStyleContext();
 
-    const review = await claudeApi.getDocumentReview(parsed.text, {
+    const options = {
       mode: await currentWritingMode(request.writingMode),
       persona,
       documentTitle: parsed.title,
       customInstructions: instructions,
       styleContext: styleContext || null
-    });
+    };
+    if (multi) {
+      const progress = (done, total, comparing = false) => {
+        chrome.runtime.sendMessage({
+          type: 'panelProgress', requestId: request.requestId,
+          progress: comparing ? 85 : 30 + 45 * done / total,
+          text: comparing ? 'Comparing independent reviews…' : `Reviewed by ${done} of ${total} models…`
+        }).catch(() => {});
+      };
+      progress(0, request.models?.length);
+      // Deliberately return before creating a writer or posting a Drive comment.
+      return await compareReviews(claudeApi, request, parsed.text, options, progress);
+    }
+    const review = await claudeApi.getDocumentReview(parsed.text, options);
 
     sendProgress(75, 'Adding margin comments to the doc...');
 
@@ -893,6 +908,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case 'getSuggestions':
         return await getSuggestions(message.docId, message.tabId, message);
 
+      case 'multiReview':
       case 'getReview':
         return await getReview(message.docId, message.tabId, message);
 

@@ -1126,6 +1126,66 @@ main {
   header { padding-block: 6px; }
 }
 
+/* Review panel */
+#multi-review {
+  margin-top: 7px;
+  border: 1px solid #a4d8d3;
+  color: #126b63;
+  background: #f3fcfb;
+  padding: 8px 10px;
+}
+#multi-review:disabled { opacity: .55; }
+#reopen-report { display: block; margin: 6px auto 0; }
+.panel-dialog {
+  width: min(490px, 94%);
+  max-height: 94vh;
+  margin: auto;
+  padding: 16px;
+  border: 0;
+  border-radius: 14px;
+  color: #282636;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.panel-dialog::backdrop { background: rgb(30 25 50 / .42); }
+.panel-dialog h2 { font-size: 16px; }
+.panel-dialog h3 { font-size: 14px; }
+.panel-dialog .small-btn { padding: 8px 12px; font-size: 12px; }
+.panel-dialog button:disabled { opacity: .5; cursor: default; }
+#panel-context, #panel-cost, .report-meta {
+  font-size: 12px;
+  color: #645e73;
+  line-height: 1.45;
+}
+#panel-context { margin: 5px 0 14px; }
+#panel-cost { background: #f4f2fa; padding: 8px; border-radius: 6px; }
+#panel-error, .review-warning { color: #913612; margin-top: 8px; }
+#review-setup label { display: block; font-size: 12px; font-weight: 600; }
+#review-setup select {
+  display: block;
+  width: 100%;
+  margin: 3px 0 12px;
+  padding: 7px;
+  border-radius: 6px;
+  border: 1px solid #d8d4e1;
+  background: #fff;
+  color: #282636;
+  font-size: 13px;
+}
+#review-report[open] { display: flex; flex-direction: column; }
+#report-body { overflow-y: auto; min-height: 0; }
+.comparison-credit { margin: 6px 0; font-weight: 500; color: #14655f; }
+.comparison-section { border-top: 1px solid #d8eae8; padding: 12px 0; }
+.comparison-section h3 { color: #116b62; }
+.comparison-section p, .individual-review p { margin: 6px 0 3px; white-space: pre-wrap; }
+.comparison-section small { color: #615777; font-size: 11px; }
+.individual-review { margin-top: 8px; border: 1px solid #e3dff1; border-radius: 8px; padding: 10px; }
+.individual-review summary { color: #533ca6; font-weight: 600; cursor: pointer; }
+.individual-review h4 { margin-top: 10px; }
+.individual-review ul { padding-left: 18px; }
+.individual-review .review-comment-card { margin-top: 8px; }
+
+
 /* Whole doc context indicator */
 .context-indicator {
   display: flex;

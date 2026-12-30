@@ -333,15 +333,15 @@ Return only the reply text.`;
 
     return {
       overall: {
-        summary: overall.summary || '',
+        summary: typeof overall.summary === 'string' ? overall.summary : '',
         strengths: Array.isArray(overall.strengths) ? overall.strengths.filter(s => typeof s === 'string') : [],
         improvements: Array.isArray(overall.improvements) ? overall.improvements.filter(s => typeof s === 'string') : []
       },
       comments: (Array.isArray(parsed.comments) ? parsed.comments : [])
-        .filter(c => c && typeof c === 'object' && c.comment)
+        .filter(c => typeof c?.comment === 'string' && c.comment.trim())
         .map((c, index) => ({
           id: `rev_${String(index + 1).padStart(3, '0')}`,
-          quote: c.quote || '',
+          quote: typeof c.quote === 'string' ? c.quote : '',
           kind: validKinds.includes(c.kind) ? c.kind : 'suggestion',
           comment: c.comment
         }))

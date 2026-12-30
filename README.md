@@ -16,6 +16,7 @@ A Chrome and Brave extension for editing, reviewing, and discussing Google Docs 
 - **Attachments**: Give the model instructions, examples or other material from files and Google Docs. Each Doc has its own set.
 - **Selection Support**: Select text and ask about specific passages, always with the whole document as context
 - **Comment Threads**: Ask the AI to answer a reply in a margin thread you or the AI started
+- **Multi-model review** — Compare two or three independent reviews in the sidebar. Expand each reviewer’s feedback to check the synthesis.
 - **Multi-Tab Support**: Works with Google Docs' tab feature (multiple tabs within a single document)
 
 ## Architecture
@@ -171,6 +172,14 @@ Use **Pin** to keep an alternative or reply in the **Scratchpad** across all tab
 4. The model reads the whole document and returns an overall assessment (summary, what's working, biggest opportunities) in the sidebar
 5. Margin comments (praise, questions, confusion, suggestions, pushback) are added as Google Docs comments anchored to the relevant passages — click a quote in the sidebar to jump to it
 
+### Comparing independent reviews
+
+Choose the reviewer persona and any feedback instructions, then click **Multi-model review…**. Choose two or three different models and select one of them to compare the reviews. Select **None** in the third slot to run two. **Run review** sends the same active tab, enabled attachments, feedback instructions and writing preferences separately to each selected model. Check the model list and billing summary before starting.
+
+The comparison model gets the completed reviews in a separate request. Those reviews can contain quotes and details from the draft. The comparison request excludes the original draft, attachments and chat history. Two reviewers use up to three model calls. Three reviewers use up to four. Subscription preferred asks separately for each paid retry. No panel action posts comments or changes your Doc.
+
+Use the reviewer numbers under each observation to check the individual reports. If fewer than two respond, the chosen comparison model fails, or the comparison cannot be read, the completed reviews are still available. **View comparison** reopens the report until you leave this Docs tab, close the sidebar or replace it with another report. The report is kept in memory.
+
 ### Continuing a chat
 
 Ask a follow-up in **Chat** or reopen the sidebar to pick up where you left off.
@@ -208,7 +217,7 @@ while a reply is being generated, check again to review the latest response.
 
 ### Choosing a Model
 
-Use **Model** in the sidebar to switch immediately, or choose a model in Settings and click **Save Settings**. The choice applies to edits, reviews, comment replies, and chat.
+Use **Model** in the sidebar to switch immediately, or choose a model in Settings and click **Save Settings**. The choice applies to edits, single reviews, comment replies, and chat. The multi-model dialog has its own choices.
 
 - Choose a version such as **Claude Opus 5.6** to keep using that model. Refreshing the list preserves your selection.
 - Choose **Claude Opus Latest** or another **Latest** entry to let [OpenRouter follow new versions](https://openrouter.ai/docs/guides/features/latest-resolution) in that family. Settings shows the current catalog target. Account restrictions can affect which version serves a request, and prices can change.

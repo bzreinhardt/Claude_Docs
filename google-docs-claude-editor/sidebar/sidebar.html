@@ -101,6 +101,8 @@
                   Review in Doc
                 </button>
               </div>
+              <button id="multi-review" class="primary-btn">Multi-model review…</button>
+              <button id="reopen-report" class="tool-link hidden">View comparison</button>
               <div id="progress-section" class="hidden">
                 <div class="progress-bar">
                   <div class="progress-fill"></div>
@@ -296,6 +298,31 @@
       <details><summary></summary><pre></pre></details>
     </article>
   </template>
+  <dialog id="review-setup" class="panel-dialog" aria-labelledby="setup-title">
+    <form>
+      <h2 id="setup-title">Multi-model review</h2>
+      <p id="panel-context"></p>
+      <div id="reviewers">
+        <label>Reviewer 1<select required></select></label>
+        <label>Reviewer 2<select required></select></label>
+        <label>Reviewer 3 · optional<select></select></label>
+      </div>
+      <label>Compare the reviews with<select id="panel-lead" required></select></label>
+      <p id="panel-cost"></p>
+      <p id="panel-error" role="alert"></p>
+      <div class="rewrite-actions">
+        <button type="button" class="small-btn secondary">Cancel</button>
+        <button type="submit" class="small-btn">Run review</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="review-report" class="panel-dialog" aria-labelledby="report-title">
+    <form method="dialog" class="review-header-row">
+      <h2 id="report-title">Multi-model review</h2>
+      <button class="small-btn secondary">Close</button>
+    </form>
+    <div id="report-body"></div>
+  </dialog>
   <dialog id="paid-retry">
     <form method="dialog">
       <h3>Subscription limit reached</h3>
