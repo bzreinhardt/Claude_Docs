@@ -71,7 +71,7 @@ test('only Editor can prepare actionable previews, including after a mode change
 
 test('alternatives retain exactly three plain text examples for follow-ups', async t => {
   const {send, settings, calls} = await fixture(t);
-  assert.match((await send({task:'alternatives'})).error, /Copy/);
+  assert.match((await send({task:'alternatives'})).error, /Select a passage/);
   assert.throws(() => parseWritingReply('oops', 'alternatives'), /distinct/);
   assert.throws(() => parseWritingReply(JSON.stringify({feedback:'Feedback',options:Array(3).fill(options[0])}), 'alternatives'), /distinct/);
   settings.answer = '```json\n' + JSON.stringify({feedback:'Feedback', options, edit:{state:'ready'}}) + '\n```';

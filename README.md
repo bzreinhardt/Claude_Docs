@@ -152,7 +152,7 @@ For example, attach the application guidelines and a successful proposal. Ask �
 
 Set **Writing mode** in the sidebar or Settings. The choice applies to all Docs. Existing chat history survives a mode change. **Review in Doc** posts margin comments in all modes, and replies post when you request them.
 
-- **Coach** (default) discusses your draft and offers example wording on request. Copy a passage in Docs, click **T**, optionally add a direction, then click **Alternatives** to send it for three versions. Compare them with **Your original**. Use **Discuss** or **Another version** to prepare a follow-up you can edit before sending.
+- **Coach** (default) discusses your draft and offers example wording on request. Select a passage in Docs, optionally add a direction, then click **Alternatives** to send it for three versions. Compare them with **Your original**. Use **Discuss** or **Another version** to prepare a follow-up you can edit before sending.
 - **Sketch** starts with your goal. Click **Sketch**, explain what the passage should accomplish, and send. Ask for **Build outline** and then **Show example** only if helpful. Each step makes a separate model request. You can continue an earlier sketch from its card in chat.
 - **Critic** asks the model for questions and feedback only. The plugin disables writing tools and draft changes. Model wording is guided by instructions, so a response can still contain an example.
 - **Editor** enables Get Edits and actionable rewrite previews. Only this mode can apply edits, including previously saved previews.
@@ -223,7 +223,7 @@ The trash button clears only the current Docs tab's chat.
 
 ### Rewriting a passage in chat (Editor mode)
 
-Ask for a rewrite in **Chat**, for example “Shorten the opening paragraph by a third.” To pick the exact passage, copy it in Docs and click the **T** button by the message box. **Rewrite** fills in a starting prompt you can change before sending.
+Ask for a rewrite in **Chat**, for example “Shorten the opening paragraph by a third.” To pick the exact passage, select it in Docs and check the preview under the message box. **Rewrite** fills in a starting prompt you can change before sending.
 
 Compare the original and the revision in the preview. Click **Refine** under any available version to give it another instruction, or ask a follow-up directly. **Copy** copies just the proposed wording. **Apply** checks the live tab and passage, then submits the displayed text as a Google Docs suggestion. Accept or reject it in Docs. Previewing, refining and copying do not change the Doc.
 
@@ -273,10 +273,9 @@ Programmatic accept/reject uses Docs API endpoints that are currently in Google'
 
 ### Using Selection
 
-1. Select text in your Google Doc
-2. Press **Cmd+C** (Mac) or **Ctrl+C** (Windows) to copy
-3. Click the **T** button in the sidebar
-4. Type your question about the selected text
+1. With the sidebar open, select text in the document using the mouse or keyboard.
+2. Check the **Selected** preview under Chat. Hover to see the full passage. Click **T** to read the selection again or **×** to remove it from your question.
+3. Type your question and send it. Highlighting alone makes no model request.
 
 The selected model receives the whole document alongside your question, with the selected
 passage marked in place and its position (paragraph number, position in the document)
@@ -284,11 +283,10 @@ called out — so a question about one line is answered in the context of everyt
 around it, not as standalone text. Very long documents send a large excerpt centered
 on the selection instead of the full text.
 
-> **Note**: Google Docs uses canvas rendering, so standard text selection detection doesn't work. The extension reads from your clipboard instead.
-
-> **Note**: If the copied text doesn't match the document character-for-character (extra
-> whitespace, edits since copying), the extension falls back to whitespace- and
-> case-insensitive matching, then to matching the opening of the selection.
+The preview follows the active selection in the Docs editor, including in documents
+rendered on a canvas. Permanent highlight colors do not count as a selection.
+The extension does not read the system clipboard. If spacing or capitalization differs
+from the saved draft, chat can match the passage approximately.
 
 ### Multi-Tab Documents
 
@@ -307,8 +305,8 @@ The extension follows the active tab ID, including nested tabs. An explicit tab 
 - Ensure the document hasn't been modified since getting suggestions
 
 ### Can't get selected text
-- Make sure to **copy** (Cmd+C) the text before clicking Get Selection
-- Google Docs uses canvas rendering - clipboard is the only reliable method
+- Select text in the body of your Doc and click **T** to refresh the preview.
+- If the sidebar says it cannot find a selection, copy the passage and paste it into the chat box while the hint is visible. This attaches it to your question.
 
 ### Subscription errors
 - Check **Settings → Check connections** and verify the client works from Terminal with the matching subscription.
@@ -343,7 +341,7 @@ node --test tests/*.mjs
 - **`lib/google-api.js`**: All Google Docs/Drive API calls. Methods accept optional `tabId` for multi-tab documents.
 - **`lib/document-parser.js`**: Converts Google Docs JSON to plain text with position mapping. Handles the `tabs` structure for multi-tab documents.
 - **`background/service-worker.js`**: Main logic for getting suggestions, applying changes.
-- **`content/content.js`**: Runs in Google Docs pages, detects document/tab info.
+- **`content/content.js`** detects document and tab info. **`content/selection.js`** watches the active editor while the sidebar is connected.
 - **`sidebar/sidebar.js`**: UI controller, handles user interactions.
 
 ### Google Docs API Notes
@@ -359,7 +357,6 @@ node --test tests/*.mjs
 
 ## Known Limitations
 
-- **Canvas Rendering**: Google Docs renders text on canvas, making DOM-based selection impossible. Use clipboard instead.
 - **Real-time Sync**: Changes made to the document while suggestions are pending may cause position mismatches.
 - **Rate Limits**: Both Google and OpenRouter APIs have rate limits. Large documents may hit these.
 

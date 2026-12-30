@@ -236,8 +236,8 @@ The user's question is about a passage they selected, quoted in their message. T
   /**
    * Find where a selected passage sits in the document text.
    * Falls back through exact, whitespace-insensitive, case-insensitive, and
-   * opening-fragment matching, since selections arrive via the clipboard and
-   * rarely match the API's text character-for-character.
+   * opening-fragment matching, since the editor can format whitespace
+   * differently from the API's text.
    */
   locateSelection(documentText, selection) {
     if (!documentText || !selection) return null;

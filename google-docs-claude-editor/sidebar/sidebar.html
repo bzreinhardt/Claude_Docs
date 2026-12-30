@@ -203,7 +203,7 @@
               <span id="compose-hint"></span>
             </div>
             <div class="chat-input-row">
-              <button id="get-selection-btn" class="selection-btn" title="Copy a passage in Docs, then click to use it in chat" aria-label="Use copied passage">
+              <button id="get-selection-btn" class="selection-btn" title="Use the current selection in Google Docs" aria-label="Use current Docs selection">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M4 7V4h16v3"></path>
                   <path d="M9 20h6"></path>
@@ -217,7 +217,8 @@
                 </svg>
               </button>
             </div>
-            <div id="selection-preview" class="selection-preview hidden">
+            <div id="selection-help" class="hidden" role="status">No selection found. Highlight text in Docs and click T, or paste the passage into the chat box.</div>
+            <div id="selection-preview" class="selection-preview hidden" aria-live="polite">
               <span class="selection-label">Selected:</span>
               <span id="selection-text" class="selection-text"></span>
               <button id="alternatives" class="small-btn" title="Send the passage and any message for three alternatives">Alternatives</button>

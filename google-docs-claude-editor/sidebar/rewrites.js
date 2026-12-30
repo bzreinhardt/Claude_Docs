@@ -1,6 +1,6 @@
 const explanations = {
   ready: 'Apply adds a suggested edit in Google Docs.',
-  unmatched: 'No unique match in the active draft. Copy a longer passage in Docs and try again.',
+  unmatched: 'No unique match in the active draft. Select a longer passage in Docs and try again.',
   stale: 'The passage moved or changed. Ask for a fresh rewrite.',
   pending: 'Sending the edit. Check Docs before trying another change.',
   uncertain: 'Could not verify the result. Check Docs before trying another change.',
