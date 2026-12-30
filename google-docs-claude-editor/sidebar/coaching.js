@@ -81,7 +81,7 @@ export class Coaching {
     }
   }
 
-  tools(item, pinned = false, another = false) {
+  tools(item, pinned = false, another = false, discuss = null) {
     const bar = element('div', 'coach-actions');
     const compose = instruction => {
       this.open(false);
@@ -97,7 +97,7 @@ export class Coaching {
         }
       }),
       action(pinned ? 'Remove' : 'Pin', button => this.updatePin(item, pinned, button)),
-      action('Discuss', () => compose(''))
+      action('Discuss', discuss || (() => compose('')))
     );
     if (another) bar.append(action('Another version', () => compose(
       'Show another version with a different approach. Keep the meaning and the facts.'

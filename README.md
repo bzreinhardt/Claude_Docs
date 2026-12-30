@@ -11,6 +11,7 @@ A Chrome and Brave extension for editing, reviewing, and discussing Google Docs 
 - **Comments**: Explains each suggested edit as a reply inside the suggestion's own thread (same margin card as the change, via the preview `AddCommentReplyRequest` with `suggestionId`); falls back to a comment anchored to the passage, then to Drive API quoted comments
 - **Clear AI Attribution**: Suggestions and comments are authored by your Google account (that's how OAuth works), so every comment is prefixed with the AI that wrote it (e.g. "🤖 Claude (AI)") to make its origin unmistakable to collaborators
 - **High-Level Feedback**: Alongside concrete edits, the edit pass posts an overall assessment as a comment at the top of the doc, plus passage-anchored feedback comments (structure, argument, flow) that don't propose a specific text change
+- **TK suggestions** — Find {tk} markers, compare possible fills with source passages and optionally watch for new gaps in the active tab.
 - **Writing modes** — Coach offers alternatives and step-by-step sketches, Critic focuses on feedback, and Editor enables changes to the draft.
 - **Chat** — Ask questions, refine a rewrite in conversation and apply the version you choose as a suggested edit.
 - **Attachments**: Give the model instructions, examples or other material from files and Google Docs. Each Doc has its own set.
@@ -157,6 +158,16 @@ Set **Writing mode** in the sidebar or Settings. The choice applies to all Docs.
 - **Editor** enables Get Edits and actionable rewrite previews. Only this mode can apply edits, including previously saved previews.
 
 Use **Pin** to keep an alternative or reply in the **Scratchpad** across all tabs of this Doc. Pins stay in this browser profile until you remove them, including after clearing chat. The scratchpad is never automatically sent to a model. The original exchange may still be in chat history. **Discuss** puts the text into the composer for your next message.
+
+### Filling in {tk} markers
+
+Click **{tk}** beside Attach to scan the current Docs tab. Scanning reads the draft without pending suggestions and makes no model call. Use a bare `{tk}`, uppercase `{TK}`, or a short note such as `{tk example}` or `{tk: March attendance}`. Each gap has its own surrounding text and paragraph number.
+
+- Click **Suggest** on one gap or use the batch button for up to eight. Each request shares the current tab’s draft, feedback instructions and enabled attachments with the selected model. Manual requests use your normal billing settings.
+- For ongoing suggestions, enable **Auto-suggest on this tab**. This starts with the current gaps. You can close the TK dialog and keep writing with the sidebar open. The **{tk}** badge shows how many are ready. The plugin checks the saved draft about every 12 seconds while visible. It waits for a new or edited gap to appear with the same nearby wording on two scans. Each batch uses subscription allowance. Automatic calls never fall back to OpenRouter. Provider overage settings still apply.
+- **Skip** a gap to set it aside or **Restore** it to reconsider. **Try again** requests a fresh answer, useful if you added evidence elsewhere. Switching tabs, closing the sidebar, changing the model, billing, mode, feedback instructions or attachments, or a request failure stops automatic work. Turning it off does not cancel a request already sent.
+- **Copy**, **Pin** or **Discuss** an answer. Suggestions and skips live in the open sidebar. Pinned ideas remain in the local scratchpad. TK suggestions never insert text, change a marker or post a comment. Critic mode requests only questions and research leads.
+- The model is asked to distinguish wording from factual claims. **Check passage** shows the exact excerpt found in the draft or an attachment for a sourced suggestion. Verify that the passage supports the proposed wording. The feature does not research the web or independently verify facts.
 
 ### Getting Suggestions (Editor mode)
 

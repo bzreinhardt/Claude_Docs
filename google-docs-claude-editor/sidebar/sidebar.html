@@ -31,6 +31,7 @@
       <div id="main-view" class="view hidden" data-mode="coach">
         <div id="doc-info">
           <p class="doc-title"></p>
+          <button type="button" id="tk-open" aria-haspopup="dialog" title="Find {tk} markers in this tab">{tk}</button>
           <button type="button" id="attachments-btn" aria-haspopup="dialog" disabled>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
               <path d="m21 11-9 9a6.4 6.4 0 0 1-9-9l9-9a4.25 4.25 0 1 1 6 6l-9 9a2.12 2.12 0 1 1-3-3l8-8"/>
@@ -302,6 +303,24 @@
       <details><summary></summary><pre></pre></details>
     </article>
   </template>
+  <dialog id="tk-dialog" class="panel-dialog" aria-labelledby="tk-title">
+    <form method="dialog" class="review-header-row">
+      <h2 id="tk-title">Fill the gaps <span id="tk-count"></span></h2>
+      <button class="small-btn secondary" aria-label="Close TK suggestions">Close</button>
+    </form>
+    <p id="tk-route" class="report-meta"></p>
+    <div id="tk-body">
+      <p class="report-meta" id="tk-help"></p>
+      <div class="tk-actions">
+        <button class="small-btn" id="tk-suggest">Suggest</button>
+        <button class="small-btn secondary" id="tk-scan">Scan again</button>
+      </div>
+      <label class="tk-auto"><input type="checkbox" id="tk-auto"> Auto-suggest on this tab</label>
+      <p id="tk-terms" class="report-meta"></p>
+      <p id="tk-status" role="status"></p>
+      <div id="tk-list"></div>
+    </div>
+  </dialog>
   <dialog id="review-tools" class="panel-dialog" aria-labelledby="tool-title">
     <form method="dialog" class="review-header-row">
       <h2 id="tool-title"></h2>
