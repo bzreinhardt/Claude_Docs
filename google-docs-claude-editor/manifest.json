@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Claude Google Docs Editor",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Edit, review and discuss Google Docs using subscriptions for Claude, GPT or Gemini, or an OpenRouter API key.",
   "minimum_chrome_version": "114",
 
@@ -11,7 +11,6 @@
     "activeTab",
     "scripting",
     "sidePanel",
-    "clipboardRead",
     "nativeMessaging"
   ],
 

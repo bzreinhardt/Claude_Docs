@@ -10,7 +10,7 @@ import { MultiReview } from './multi-review.js';
 import { Coaching } from './coaching.js';
 import { AttachmentPanel } from './attachments.js';
 
-class SidebarController {
+export class SidebarController {
   constructor() {
     this.tabCheck = 0;
     this.documentVersion = 0;
@@ -79,6 +79,7 @@ class SidebarController {
     // Selection elements
     this.getSelectionBtn = document.getElementById('get-selection-btn');
     this.selectionPreview = document.getElementById('selection-preview');
+    this.selectionHelp = document.getElementById('selection-help');
     this.selectionText = document.getElementById('selection-text');
     this.clearSelectionBtn = document.getElementById('clear-selection-btn');
     this.currentSelection = '';
@@ -150,7 +151,7 @@ class SidebarController {
     this.sketchBtn.setAttribute('aria-pressed', String(on));
     this.sketchBtn.textContent = on ? 'Sketch ×' : 'Sketch';
     document.getElementById('compose-hint').textContent = on ? 'Start with the approach only'
-      : this.mode === 'critic' ? 'Feedback only' : 'For a passage, copy it and click T';
+      : this.mode === 'critic' ? 'Feedback only' : 'Select a passage in Docs to discuss it';
     this.chatInput.placeholder = on ? 'What do you want to say?' : 'Ask about this draft…';
     this.alternativesBtn.hidden = on || !!this.refineId;
     document.getElementById('rewrite-selection').hidden = on || !!this.refineId;
@@ -206,11 +207,26 @@ class SidebarController {
         this.sendMessage();
       }
     });
-    this.chatInput.addEventListener('input', () => this.autoResizeInput());
+    this.chatInput.addEventListener('input', () => {
+      this.selectionHelp.classList.add('hidden');
+      this.autoResizeInput();
+    });
     this.clearChatBtn.addEventListener('click', () => this.clearChat());
 
     // Selection events
-    this.getSelectionBtn.addEventListener('click', () => this.getSelection());
+    this.getSelectionBtn.addEventListener('click', () => {
+      this.coaching.open(false);
+      this.clearSelection();
+      this.watchSelection(true);
+    });
+    this.chatInput.addEventListener('paste', event => {
+      if (this.selectionHelp.classList.contains('hidden')) return;
+      const passage = event.clipboardData?.getData('text/plain')?.trim();
+      if (passage) {
+        event.preventDefault();
+        this.useSelection(passage);
+      }
+    });
     this.clearSelectionBtn.addEventListener('click', () => this.clearSelection());
     document.getElementById('rewrite-selection').onclick = () => {
       if (!this.currentSelection) return;
@@ -260,7 +276,7 @@ class SidebarController {
     // Listen for tab changes
     chrome.tabs.onActivated.addListener(() => this.checkCurrentTab());
     chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-      if (changeInfo.url) {
+      if (changeInfo.url || (changeInfo.status === 'complete' && tabId === this.browserTabId)) {
         this.checkCurrentTab();
       }
     });
@@ -302,10 +318,13 @@ class SidebarController {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (check !== this.tabCheck) return;
+      const changedTab = this.browserTabId !== tab?.id;
+      this.browserTabId = tab?.id;
 
       // Extract document ID from URL
       const match = tab?.url?.match(/^https:\/\/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/);
       if (!match) {
+        this.stopSelection();
         document.getElementById('paid-retry').close('cancel');
         document.getElementById('direct-rewrite').close('cancel');
         this.attachments.setDocument(null);
@@ -326,7 +345,9 @@ class SidebarController {
       const newTabId = url.searchParams.get('tab') || null;
 
       // Reset only the view. A document's saved chat survives navigation.
-      if (conversationKey(newDocId, newTabId) !== conversationKey(this.currentDocId, this.currentTabId)) {
+      const changedDocument = conversationKey(newDocId, newTabId) !== conversationKey(this.currentDocId, this.currentTabId);
+      if (changedTab || changedDocument) this.stopSelection();
+      if (changedDocument) {
         document.getElementById('paid-retry').close('cancel');
         document.getElementById('direct-rewrite').close('cancel');
         this.documentVersion++;
@@ -338,7 +359,6 @@ class SidebarController {
         this.coaching.setDocument(newDocId);
         this.chatInput.value = '';
         this.autoResizeInput();
-        this.clearSelection();
         this.chatMessages.innerHTML = '';
         this.chatStatus.textContent = 'Loading chat…';
         this.suggestions = [];
@@ -356,6 +376,8 @@ class SidebarController {
         this.loadChatHistory();
         this.loadInstructions().catch(error => console.error('Could not load instructions:', error));
       }
+
+      this.watchSelection();
 
       // Try to get tab name from content script
       try {
@@ -1235,6 +1257,7 @@ Can you explain more about why this change would improve the document?`;
   }
 
   refineRewrite(edit) {
+    this.clearSelection();
     this.setSketch(false);
     this.currentSelection = edit.original;
     this.refineId = edit.id;
@@ -1477,58 +1500,65 @@ Can you explain more about why this change would improve the document?`;
   }
 
   // Selection methods
-  async getSelection() {
-    const version = this.documentVersion;
+  stopSelection() {
+    this.selectionWatch?.port?.disconnect();
+    this.selectionWatch = null;
+    this.clearSelection();
+  }
+
+  async watchSelection(refresh = false) {
+    if (!this.currentDocId) return;
+    const tabId = this.browserTabId;
+    const watch = this.selectionWatch || { requested: refresh };
     try {
-      let selectedText = '';
-
-      // Method 1: Try reading clipboard directly (most reliable for Google Docs)
-      // The sidebar has extension privileges with clipboardRead permission
-      try {
-        selectedText = await navigator.clipboard.readText();
-      } catch (clipboardError) {
-        console.log('Clipboard read failed:', clipboardError.message);
-      }
-
-      // Method 2: Fall back to content script if clipboard is empty
-      if (!selectedText) {
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tab) {
-          try {
-            const response = await chrome.tabs.sendMessage(tab.id, { type: 'getSelectedText' });
-            if (response?.selectedText) {
-              selectedText = response.selectedText;
-            }
-          } catch (e) {
-            console.log('Content script fallback failed:', e.message);
-          }
+      if (this.selectionWatch) {
+        if (refresh) {
+          watch.requested = true;
+          watch.port?.postMessage({ type: 'getSelectedText' });
         }
+        return;
       }
-
-      if (version !== this.documentVersion) return;
-      if (selectedText) {
-        this.coaching.open(false);
-        this.refineId = null;
-        this.currentSelection = selectedText;
-        this.showSelectionPreview(selectedText);
-        this.getSelectionBtn.classList.add('active');
-
-        // Focus the input so user can type their question
-        this.chatInput.focus();
-        if (!this.chatInput.value.trim()) {
-          this.chatInput.placeholder = 'Ask about this selection...';
-        }
-      } else {
-        // No selection found
-        this.showNoSelectionMessage();
-      }
-    } catch (error) {
-      console.error('Error getting selection:', error);
-      this.showNoSelectionMessage();
+      this.selectionWatch = watch;
+      await chrome.scripting.executeScript({ target: { tabId }, files: ['content/selection.js'] });
+      if (watch !== this.selectionWatch) return;
+      const port = watch.port = chrome.tabs.connect(tabId, { name: 'docs-selection', frameId: 0 });
+      port.onMessage.addListener(({ url, text, manual }) => {
+        if (watch !== this.selectionWatch) return;
+        const page = new URL(url);
+        const docId = page.pathname.match(/^\/document\/(?:u\/\d+\/)?d\/([\w-]+)/)?.[1];
+        if (page.origin !== 'https://docs.google.com' || docId !== this.currentDocId ||
+            conversationKey(docId, page.searchParams.get('tab')) !== conversationKey(docId, this.currentTabId)) return;
+        if (!manual && (this.refineId || watch.requested)) return;
+        watch.requested = false;
+        if (text) this.useSelection(text);
+        else if (manual) this.showNoSelectionMessage();
+        else this.clearSelection();
+        if (manual) this.chatInput.focus();
+      });
+      port.onDisconnect.addListener(() => {
+        if (watch !== this.selectionWatch) return;
+        this.selectionWatch = null;
+        if (watch.requested) this.showNoSelectionMessage();
+        else if (!this.refineId) this.clearSelection();
+      });
+      if (watch.requested) port.postMessage({ type: 'getSelectedText' });
+    } catch {
+      if (watch !== this.selectionWatch) return;
+      this.selectionWatch = null;
+      if (watch.requested) this.showNoSelectionMessage();
     }
   }
 
+  useSelection(text) {
+    this.refineId = null;
+    this.currentSelection = text;
+    this.showSelectionPreview(text);
+    if (!this.sketching) this.chatInput.placeholder = 'Ask about this selection…';
+  }
+
   showSelectionPreview(text) {
+    this.selectionHelp.classList.add('hidden');
+    this.getSelectionBtn.classList.add('active');
     this.selectionPreview.querySelector('.selection-label').textContent = this.refineId ? 'Refining' : 'Selected';
     this.alternativesBtn.hidden = this.sketching || !!this.refineId;
     document.getElementById('rewrite-selection').hidden = this.alternativesBtn.hidden;
@@ -1540,30 +1570,17 @@ Can you explain more about why this change would improve the document?`;
   }
 
   showNoSelectionMessage() {
-    // Temporarily show a message with helpful instructions
-    const isMac = navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-    const copyShortcut = isMac ? 'Cmd+C' : 'Ctrl+C';
-
-    this.selectionText.innerHTML = `
-      <strong>Clipboard is empty.</strong><br>
-      <small>1. Select text in your Google Doc<br>
-      2. Press <strong>${copyShortcut}</strong> to copy<br>
-      3. Click this button again</small>
-    `;
-    this.selectionPreview.classList.remove('hidden');
-    this.selectionPreview.style.borderColor = '#f57c00';
-    this.selectionPreview.style.background = '#fff8e1';
-
-    setTimeout(() => {
-      this.clearSelection();
-      this.selectionPreview.style.borderColor = '';
-      this.selectionPreview.style.background = '';
-    }, 6000);
+    this.clearSelection();
+    this.selectionHelp.classList.remove('hidden');
+    this.chatInput.focus();
   }
 
   clearSelection() {
     this.refineId = null;
     this.currentSelection = '';
+    this.selectionText.textContent = '';
+    this.selectionText.title = '';
+    this.selectionHelp.classList.add('hidden');
     this.selectionPreview.classList.add('hidden');
     this.getSelectionBtn.classList.remove('active');
     this.chatInput.placeholder = this.sketching ? 'What do you want to say?' : 'Ask about this draft…';

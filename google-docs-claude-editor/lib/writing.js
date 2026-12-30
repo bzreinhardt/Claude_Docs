@@ -46,7 +46,7 @@ export function writingInstructions(mode, task) {
 }
 
 export function prepareSketch(task, sourceId, history, messages, selection) {
-  if (task === 'alternatives' && !selection?.trim()) throw new Error('Copy a passage first.');
+  if (task === 'alternatives' && !selection?.trim()) throw new Error('Select a passage in Docs first.');
   if (task !== 'outline' && task !== 'example') return;
   const previous = history.find(turn => turn.sketch?.id === sourceId);
   if (!previous || previous.sketch.stage !== (task === 'outline' ? 'approach' : 'outline')) {
