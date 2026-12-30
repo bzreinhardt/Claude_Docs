@@ -1,10 +1,18 @@
-// Chat Manager - handles conversation history and context
+import { editForHistory } from './chat-edits.js';
+import { writingInstructions } from './writing.js';
+
+// Google Docs can open the first tab with or without ?tab=t.0.
+export function conversationKey(docId, tabId) {
+  return `${docId}:${tabId || 't.0'}`;
+}
+
+const MAX_EXCHANGES = 20;
 
 export class ChatManager {
   constructor() {
-    // Store conversations per document ID
+    // Keep document snapshots and suggestions out of persistent storage.
     this.conversations = new Map();
-    this.maxHistoryLength = 20; // Limit history to prevent memory issues
+    this.pending = new Map();
   }
 
   /**
@@ -19,8 +27,7 @@ export class ChatManager {
         tabId: null,
         tabs: [],
         suggestions: [],
-        instructions: '',
-        messages: []
+        instructions: ''
       });
     }
     return this.conversations.get(docId);
@@ -31,7 +38,7 @@ export class ChatManager {
    */
   setDocumentContext(docId, { text, title, suggestions, tabId, tabs, instructions }) {
     const conversation = this.getConversation(docId);
-    if (text) {
+    if (text !== undefined) {
       conversation.documentText = text;
       conversation.documentFetchedAt = Date.now();
     }
@@ -42,63 +49,74 @@ export class ChatManager {
     if (instructions !== undefined) conversation.instructions = instructions || '';
   }
 
-  /**
-   * Check if document text is cached for a conversation
-   */
-  hasDocumentText(docId) {
-    const conversation = this.conversations.get(docId);
-    return conversation && conversation.documentText && conversation.documentText.trim().length > 0;
-  }
-
-  /**
-   * Check whether cached document text is old enough to be worth refetching.
-   * The doc is a live document the user is editing, so stale text makes
-   * selection lookups fail and answers drift from what's on screen.
-   */
-  isDocumentTextStale(docId, maxAgeMs = 30000) {
-    const conversation = this.conversations.get(docId);
-    if (!conversation || !conversation.documentFetchedAt) return true;
-    return Date.now() - conversation.documentFetchedAt > maxAgeMs;
-  }
-
-  /**
-   * Add a message to conversation history
-   */
-  addMessage(docId, role, content) {
-    const conversation = this.getConversation(docId);
-    conversation.messages.push({ role, content });
-
-    // Trim history if it gets too long
-    if (conversation.messages.length > this.maxHistoryLength) {
-      // Keep the first message (often contains important context) and recent messages
-      conversation.messages = [
-        conversation.messages[0],
-        ...conversation.messages.slice(-this.maxHistoryLength + 1)
-      ];
+  // A second sidebar can open or clear the conversation mid-request. Order
+  // operations per tab so a late answer cannot restore a cleared exchange.
+  async inOrder(key, operation) {
+    const previous = this.pending.get(key) || Promise.resolve();
+    const next = previous.then(operation, operation);
+    this.pending.set(key, next);
+    try {
+      return await next;
+    } finally {
+      if (this.pending.get(key) === next) this.pending.delete(key);
     }
   }
 
-  /**
-   * Get messages for API call
-   */
-  getMessages(docId) {
-    const conversation = this.getConversation(docId);
-    return [...conversation.messages];
+  async readHistory(key) {
+    const name = `chat:${key}`;
+    const stored = await chrome.storage.local.get(name);
+    return stored[name] || [];
   }
 
-  /**
-   * Get chat history for UI
-   */
-  getHistory(docId) {
-    const conversation = this.getConversation(docId);
-    return [...conversation.messages];
+  getHistory(key) {
+    return this.inOrder(key, () => this.readHistory(key));
   }
 
-  /**
-   * Clear conversation for a document
-   */
-  clearConversation(docId) {
-    this.conversations.delete(docId);
+  clearConversation(key) {
+    return this.inOrder(key, async () => {
+      await chrome.storage.local.remove(`chat:${key}`);
+      this.conversations.delete(key);
+    });
+  }
+
+  sendMessage(key, content, selection, getReply, refineId = null) {
+    return this.inOrder(key, async () => {
+      const history = await this.readHistory(key);
+      history.push({ role: 'user', content, selection });
+
+      // Preserve the exact selection for follow-ups, but show the original
+      // question in the sidebar and send only role/content to the model.
+      const messages = history.map(({ role, content, selection, edit, options, sketch }) => {
+        if (selection) content = `Selected passage:\n"${selection}"\n\n${content}`;
+        if (edit) content += editForHistory(edit);
+        if (options) content += '\nAlternatives: ' + JSON.stringify(options);
+        if (sketch) content = `Sketch (${sketch.stage}): ` + content;
+        return { role, content };
+      });
+      if (refineId) {
+        const previous = history.find(turn => turn.edit?.id === refineId)?.edit;
+        if (!previous || previous.original !== selection) throw new Error('That rewrite is no longer in this chat.');
+        messages.at(-1).content = 'Refine this proposed version: ' + JSON.stringify(previous.replacement) +
+          '\n\n' + messages.at(-1).content;
+      }
+      const answer = await getReply(messages, history);
+      const reply = typeof answer === 'string' ? answer : answer?.reply;
+      if (!reply?.trim()) throw new Error('The model returned an empty reply.');
+
+      // Store the preview with this exact turn so an older revision can be chosen.
+      const assistant = { role: 'assistant', content: reply };
+      if (answer?.edit) assistant.edit = answer.edit;
+      if (answer?.options) assistant.options = answer.options;
+      if (answer?.sketch) assistant.sketch = answer.sketch;
+      history.push(assistant);
+      const recent = history.slice(-2 * MAX_EXCHANGES);
+      try {
+        await chrome.storage.local.set({ [`chat:${key}`]: recent });
+        return { reply, history: recent };
+      } catch (error) {
+        return { reply, history: recent, warning: `Could not save this exchange. ${error.message}` };
+      }
+    });
   }
 
   /**
@@ -108,7 +126,7 @@ export class ChatManager {
     const { selection = null } = options;
     const conversation = this.getConversation(docId);
 
-    let prompt = `You are Claude, an AI assistant helping a user edit and improve their Google Doc.
+    let prompt = `You are an AI assistant helping a user edit and improve their Google Doc.
 
 Document Title: ${conversation.documentTitle || 'Untitled Document'}`;
 
@@ -147,14 +165,14 @@ Be helpful, concise, and specific in your responses. Reference the document cont
     }
 
     // Add suggestions context if available
-    if (conversation.suggestions && conversation.suggestions.length > 0) {
+    if (options.mode === 'editor' && conversation.suggestions && conversation.suggestions.length > 0) {
       prompt += `\n\nCurrent Editing Suggestions:\n`;
       conversation.suggestions.forEach((s, i) => {
         prompt += `\n${i + 1}. [${s.category}] "${s.original_text}" → "${s.suggested_text}"\n   Reason: ${s.explanation}`;
       });
     }
 
-    return prompt;
+    return prompt + '\n' + writingInstructions(options.mode, options.task);
   }
 
   /**
@@ -209,7 +227,7 @@ Answer about that passage, but read it in the context of the whole document: wha
     } else if (selection) {
       section += `
 
-The user's question is about a passage they selected, quoted in their message. That exact text could not be found in the document above — it may have been edited since, or copied with different formatting. Use the document as context to locate the closest matching region, and say so if you are unsure which passage they mean.`;
+The user's question is about a passage they selected, quoted in their message. That selection could not be uniquely located. Ask for a longer passage rather than guessing which occurrence to change.`;
     }
 
     return section;
@@ -229,10 +247,12 @@ The user's question is about a passage they selected, quoted in their message. T
 
     const exact = documentText.indexOf(needle);
     if (exact !== -1) {
+      if (documentText.indexOf(needle, exact + 1) !== -1) return null;
       return { start: exact, end: exact + needle.length, approximate: false };
     }
 
     const loose = this.findLooseMatch(documentText, needle);
+    if (loose === false) return null;
     if (loose) return { ...loose, approximate: false };
 
     // Last resort: match just the opening of the selection
@@ -278,12 +298,16 @@ The user's question is about a passage they selected, quoted in their message. T
       indexMap.push(i);
     }
 
-    let idx = normalized.indexOf(normalizedNeedle);
+    let query = normalizedNeedle;
+    let idx = normalized.indexOf(query);
     let length = normalizedNeedle.length;
     if (idx === -1) {
-      idx = normalized.toLowerCase().indexOf(normalizedNeedle.toLowerCase());
+      normalized = normalized.toLowerCase();
+      query = normalizedNeedle.toLowerCase();
+      idx = normalized.indexOf(query);
     }
     if (idx === -1) return null;
+    if (normalized.indexOf(query, idx + 1) !== -1) return false;
 
     const start = indexMap[idx];
     const end = indexMap[idx + length - 1] + 1;

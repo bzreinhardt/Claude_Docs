@@ -94,16 +94,166 @@ main {
 }
 
 #doc-info {
-  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px;
   border-bottom: 1px solid #e0e0e0;
   flex-shrink: 0;
 }
 
 .doc-title {
+  flex: 1;
+  min-width: 0;
   font-weight: 500;
   color: #333;
   word-break: break-word;
   font-size: 13px;
+}
+
+#attachments-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border: 1px solid #ded8f9;
+  background: white;
+  border-radius: 14px;
+  color: #5539ba;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#attachments-btn.active, #attachments-btn:hover, #choose-files:hover {
+  background: #f2eeff;
+}
+
+#attachments {
+  margin: auto;
+  width: min(440px, 94%);
+  max-height: 92vh;
+  border: none;
+  border-radius: 14px;
+  color: #23202a;
+}
+
+#attachments[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#attachments::backdrop {
+  background: rgba(30, 25, 50, .42);
+}
+
+.attachment-body {
+  padding: 16px;
+  overflow: auto;
+}
+
+#attachments h2 { font-size: 17px; }
+.attachment-hint, #attachment-total, #attachments summary, #choose-files span {
+  color: #655f72;
+  font-size: 12px;
+}
+
+.attachment-hint { margin: 5px 0 14px; }
+#choose-files {
+  width: 100%;
+  display: grid;
+  gap: 5px;
+  padding: 13px 6px;
+  text-align: center;
+  background: #faf9ff;
+  color: #5736c5;
+  border: 1px dashed #a999e5;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+#attach-doc, .attachment-row, .attachment-row label, #attachments footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#attach-doc { margin-top: 10px; }
+#attachment-link, #attachment-list textarea {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid #ddd9e6;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  padding: 7px 8px;
+}
+
+#attachment-list textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  margin: 8px 0 4px;
+}
+
+#attachment-status:not(:empty), #attachment-total.over-limit {
+  color: #983612;
+  white-space: pre-line;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+#attachment-status:not(:empty) { margin-top: 10px; }
+#attachment-list article {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #eae8f0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.attachment-row label, #attachment-total { flex: 1; }
+.attachment-row input { accent-color: #694ae7; }
+.attachment-row button {
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  color: #5539ba;
+  cursor: pointer;
+}
+
+.attachment-row .remove-file { color: #94314c; }
+#attachments summary { cursor: pointer; }
+#attachments pre {
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 8px;
+  background: #f8f8fb;
+  font: inherit;
+}
+
+#attachments footer {
+  padding: 12px 16px;
+  border-top: 1px solid #eae8f0;
+  flex-shrink: 0;
+}
+
+#attachments .small-btn { font-size: 12px; padding: 8px 11px; }
+#attachments button:disabled { opacity: .5; cursor: default; }
+.dropping-files::after {
+  content: "Drop to attach to this Doc";
+  position: fixed;
+  inset: 8px;
+  z-index: 10;
+  display: grid;
+  place-content: center;
+  color: #5539ba;
+  background: rgba(246, 244, 255, .96);
+  border: 2px dashed #7050e5;
+  border-radius: 10px;
+  font-weight: 600;
+  pointer-events: none;
 }
 
 /* Panels */
@@ -114,13 +264,14 @@ main {
 }
 
 .suggestions-panel {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   min-height: 60px;
   max-height: 50%;
 }
 
 .suggestions-panel.collapsed {
-  flex: 0 0 auto;
+  flex: 0 0 auto !important;
+  min-height: auto;
 }
 
 .suggestions-panel.collapsed .panel-content {
@@ -459,8 +610,22 @@ main {
 }
 
 /* Chat Messages */
+.chat-storage {
+  margin: 0 6px 0 auto;
+  color: #666;
+  font-size: 11px;
+}
+
+#chat-status:not(:empty) {
+  padding: 6px 16px;
+  font-size: 12px;
+  color: #92400e;
+  overflow-wrap: anywhere;
+}
+
 .chat-messages {
   flex: 1;
+  min-height: 0; /* let flex child shrink so overflow-y scrolls instead of being clipped */
   overflow-y: auto;
   padding: 12px 16px;
   display: flex;
@@ -534,6 +699,57 @@ main {
 .chat-message.assistant.loading .chat-message-content {
   color: #888;
 }
+
+.chat-message:has(.rewrite-card) { max-width: 100%; width: 100%; }
+.rewrite-card {
+  border: 1px solid #ded8f5;
+  border-radius: 10px;
+  padding: 12px;
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.rewrite-card h3, #direct-rewrite h4 {
+  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: .07em;
+  color: #625c75;
+  margin-bottom: 4px;
+}
+
+.rewrite-before, .rewrite-after {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin-bottom: 10px;
+}
+
+.rewrite-before { color: #655e66; }
+.rewrite-after { color: #193e35; }
+.rewrite-before del { background: #fce9e8; color: #893d38; }
+.rewrite-after ins { background: #dff6ed; text-decoration: none; }
+.rewrite-status { font-size: 12px; color: #625c75; }
+.rewrite-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.rewrite-actions .small-btn { font-size: 12px; padding: 7px 12px; }
+.rewrite-actions .copy-rewrite { margin-right: auto; }
+.rewrite-actions button:disabled { opacity: .5; cursor: default; }
+#direct-rewrite {
+  margin: auto;
+  width: min(420px, 94%);
+  max-height: 90vh;
+  border: 0;
+  padding: 16px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+#direct-rewrite::backdrop { background: rgba(30, 25, 50, .42); }
+#direct-rewrite p { margin: 10px 0; }
 
 /* Markdown rendering */
 .chat-message-content.markdown p { margin: 0 0 8px; }
@@ -623,6 +839,8 @@ main {
 
 #chat-input {
   flex: 1;
+  min-height: 36px;
+  min-width: 0;
   padding: 8px 12px;
   border: 1px solid #e0e0e0;
   border-radius: 20px;
@@ -831,9 +1049,142 @@ main {
 /* Chat welcome hint */
 .chat-welcome-hint {
   font-size: 11px;
-  color: #aaa;
+  color: #666;
   margin-top: 4px;
 }
+
+/* Writing modes and sidebar-only coaching tools */
+[data-mode]:not([data-mode="editor"]) :is(#get-suggestions-btn, #suggestions-section, #suggestion-count, #no-suggestions, #doc-write-notice, #edits-overview, #rewrite-selection),
+[data-mode="critic"] :is(#alternatives, #sketch-btn),
+[data-mode="editor"] #alternatives, #clear-chat-btn[hidden] {
+  display: none;
+}
+
+.writing-label, .compose-tools, .coach-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #655f72;
+}
+
+.writing-label { margin-left: auto; margin-right: 8px; }
+#writing-mode {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: #5038a8;
+  background: #fff;
+  border: 1px solid #ded8f5;
+  border-radius: 7px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+#selection-preview { flex-wrap: wrap; }
+#selection-text { min-width: 40px; }
+#compose-hint { line-height: 1.3; }
+.compose-tools { gap: 10px; }
+.tool-link {
+  border: 0;
+  background: transparent;
+  color: #563bb5;
+  font: inherit;
+  font-weight: 500;
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+.tool-link:hover, #sketch-btn { background: #f1eeff; }
+.tool-link:disabled { opacity: .55; cursor: default; }
+#sketch-btn[aria-pressed="true"], #pins-toggle[aria-pressed="true"], .advance-sketch {
+  color: white;
+  background: #6043c7;
+}
+#pins, .coach-card, .coach-original { font-size: 13px; overflow-wrap: anywhere; }
+#pins { padding: 12px 16px; flex: 1; min-height: 0; overflow-y: auto; }
+#pins > p, #pins-list > p { font-size: 12px; color: #655f72; margin-bottom: 10px; }
+.coach-actions { flex-wrap: wrap; gap: 2px; margin-top: 5px; }
+.coach-card {
+  padding: 10px 11px 7px;
+  margin-top: 9px;
+  border: 1px solid #e3dff1;
+  border-radius: 10px;
+}
+.coach-card h4, .coach-original summary { color: #5740aa; font-weight: 600; font-size: 12px; }
+.coach-original { margin-bottom: 8px; color: #625c75; }
+.coach-original summary { cursor: pointer; }
+.example-text { white-space: pre-wrap; margin-top: 6px; }
+.chat-message.assistant:has(.coach-card) { width: 100%; max-width: 100%; }
+.chat-welcome { padding: 12px 4px; color: #625c75; }
+.chat-welcome-hint { margin-top: 6px; }
+.chat-message { flex-shrink: 0; overflow-wrap: anywhere; }
+.chat-input-area { padding: 8px 12px 12px; }
+@media (max-height: 620px) {
+  .chat-panel { min-height: 240px; }
+  .panel-header { padding-block: 5px; }
+  header { padding-block: 6px; }
+}
+
+/* Review panel */
+#multi-review {
+  margin-top: 7px;
+  border: 1px solid #a4d8d3;
+  color: #126b63;
+  background: #f3fcfb;
+  padding: 8px 10px;
+}
+#multi-review:disabled { opacity: .55; }
+#reopen-report { display: block; margin: 6px auto 0; }
+.panel-dialog {
+  width: min(490px, 94%);
+  max-height: 94vh;
+  margin: auto;
+  padding: 16px;
+  border: 0;
+  border-radius: 14px;
+  color: #282636;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.panel-dialog::backdrop { background: rgb(30 25 50 / .42); }
+.panel-dialog h2 { font-size: 16px; }
+.panel-dialog h3 { font-size: 14px; }
+.panel-dialog .small-btn { padding: 8px 12px; font-size: 12px; }
+.panel-dialog button:disabled { opacity: .5; cursor: default; }
+#panel-context, #panel-cost, .report-meta {
+  font-size: 12px;
+  color: #645e73;
+  line-height: 1.45;
+}
+#panel-context { margin: 5px 0 14px; }
+#panel-cost { background: #f4f2fa; padding: 8px; border-radius: 6px; }
+#panel-error, .review-warning { color: #913612; margin-top: 8px; }
+#review-setup label { display: block; font-size: 12px; font-weight: 600; }
+#review-setup select {
+  display: block;
+  width: 100%;
+  margin: 3px 0 12px;
+  padding: 7px;
+  border-radius: 6px;
+  border: 1px solid #d8d4e1;
+  background: #fff;
+  color: #282636;
+  font-size: 13px;
+}
+#review-report[open] { display: flex; flex-direction: column; }
+#report-body { overflow-y: auto; min-height: 0; }
+.comparison-credit { margin: 6px 0; font-weight: 500; color: #14655f; }
+.comparison-section { border-top: 1px solid #d8eae8; padding: 12px 0; }
+.comparison-section h3 { color: #116b62; }
+.comparison-section p, .individual-review p { margin: 6px 0 3px; white-space: pre-wrap; }
+.comparison-section small { color: #615777; font-size: 11px; }
+.individual-review { margin-top: 8px; border: 1px solid #e3dff1; border-radius: 8px; padding: 10px; }
+.individual-review summary { color: #533ca6; font-weight: 600; cursor: pointer; }
+.individual-review h4 { margin-top: 10px; }
+.individual-review ul { padding-left: 18px; }
+.individual-review .review-comment-card { margin-top: 8px; }
+
 
 /* Whole doc context indicator */
 .context-indicator {
@@ -898,6 +1249,39 @@ main {
 .feedback-controls select:focus {
   outline: none;
   border-color: #6b4ce6;
+}
+
+.billing-controls {
+  align-items: center;
+}
+
+.billing-controls select {
+  flex: 1;
+}
+
+#model-route {
+  color: #5c5272;
+  font-size: 11px;
+  margin: -2px 0 8px;
+}
+
+#paid-retry {
+  margin: auto;
+  width: min(340px, 94%);
+  padding: 18px;
+  border: 0;
+  border-radius: 12px;
+  color: #23202a;
+}
+
+#paid-retry::backdrop {
+  background: rgba(30, 25, 50, 0.42);
+}
+
+#paid-retry-detail {
+  margin: 12px 0 16px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 /* Action buttons row */
@@ -1123,7 +1507,7 @@ main {
   background: #fbfaff;
 }
 
-/* Comment replies — threads in the doc waiting on an answer from Claude */
+/* Comment replies */
 .comment-replies-section {
   margin-top: 16px;
   padding-top: 12px;
@@ -1160,7 +1544,7 @@ main {
 .comment-replies-status {
   font-size: 11px;
   line-height: 1.4;
-  color: #888;
+  color: #666;
   margin: 0 0 8px;
 }
 
@@ -1169,6 +1553,7 @@ main {
 .comment-replies-status.error { color: #dc2626; }
 
 .comment-thread-card {
+  overflow-wrap: anywhere;
   background: #fff;
   border: 1px solid #e0e0e0;
   border-left: 3px solid #6b4ce6;
@@ -1180,6 +1565,22 @@ main {
 .comment-thread-card.replied {
   border-left-color: #16a34a;
   background: #fafffb;
+}
+
+.comment-thread-opening {
+  font-size: 12px;
+  line-height: 1.45;
+  margin-bottom: 6px;
+  color: #555;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.comment-thread-opening strong {
+  display: block;
+  color: #5541a5;
 }
 
 .comment-thread-quote {

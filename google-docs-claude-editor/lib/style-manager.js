@@ -132,7 +132,7 @@ export class StyleManager {
     prompt += `Write only the style guide bullets, nothing else.`;
 
     const response = await claudeApi.createMessage({
-      model: 'claude-sonnet-4-6',
+      model: claudeApi.model,
       max_tokens: 1024,
       messages: [{ role: 'user', content: prompt }]
     });

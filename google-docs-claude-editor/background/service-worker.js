@@ -2,14 +2,19 @@
 // Orchestrates API calls and manages extension state
 
 import { GoogleDocsAPI } from '../lib/google-api.js';
-import { ClaudeAPI, DEFAULT_MODEL } from '../lib/claude-api.js';
+import { ClaudeAPI, getAttributionName, resolveModel } from '../lib/claude-api.js';
+import { billingMode } from '../lib/billing.js';
+import { attachmentKey, selectedAttachments } from '../lib/attachments.js';
+import { CATALOG_KEY } from '../lib/model-catalog.js';
 import { DocumentParser } from '../lib/document-parser.js';
-import { ChatManager } from '../lib/chat-manager.js';
+import { ChatManager, conversationKey } from '../lib/chat-manager.js';
+import { applyChatEdit, parseChatReply } from '../lib/chat-edits.js';
+import { currentWritingMode, requireEditor, prepareSketch, parseWritingReply } from '../lib/writing.js';
+import { compareReviews } from '../lib/multi-review.js';
 import { StyleManager } from '../lib/style-manager.js';
 
 // Initialize API clients
 const googleApi = new GoogleDocsAPI();
-let claudeApi = null;
 const chatManager = new ChatManager();
 const styleManager = new StyleManager();
 
@@ -23,8 +28,14 @@ const HIGHLIGHT_COLOR = { red: 1, green: 0.95, blue: 0.6 };
 
 // Suggestions and comments are authored by the signed-in user's Google
 // account, so the doc shows their name — this prefix makes it unmistakable
-// in the comment text itself that the content came from Claude.
-const AI_ATTRIBUTION = '🤖 Claude (AI)';
+// in the comment text itself that the content came from an AI, and which one.
+function aiAttribution(claudeApi) {
+  return `🤖 ${getAttributionName(claudeApi.model)} (AI)`;
+}
+
+// Matches the banner whichever model wrote it, including the original
+// "🤖 Claude (AI)" from before other models were supported
+const AI_ATTRIBUTION_PATTERN = /^🤖 [^\n]*?\(AI\)/;
 
 /**
  * Capability cache for Docs API features that are gated behind the Google
@@ -56,19 +67,20 @@ async function setCapability(name, available) {
  * comment with quoted text, which Google anchors best-effort.
  * @returns {{ posted: boolean, anchored: boolean }}
  */
-async function postComment(docId, content, position, tabId, quotedText) {
+async function postComment(api, docId, content, position, tabId, quotedText) {
   const available = await getCapability('docsComments');
 
-  if (position && available !== false) {
+  if (api && position && available !== false) {
     try {
-      await googleApi.insertAnchoredComments(docId, [{
+      await api.insertAnchoredComments(docId, [{
         content,
         startIndex: position.startIndex,
         endIndex: position.endIndex
       }], tabId);
-      if (available === undefined) await setCapability('docsComments', true);
+      if (available === undefined) await setCapability('docsComments', true).catch(() => {});
       return { posted: true, anchored: true };
     } catch (e) {
+      if (e.stale) throw e;
       console.warn('Docs API anchored comment failed, falling back to Drive API:', e.message);
       if (available === undefined) await setCapability('docsComments', false);
     }
@@ -95,20 +107,20 @@ function extractCreatedSuggestionIds(response) {
  * Apply one Claude suggestion to the doc as a native Google Docs suggested edit
  * (batchUpdate with writeMode SUGGEST). Returns the created suggestion IDs.
  */
-async function applySuggestedEdit(docId, suggestion, tabId) {
+async function applySuggestedEdit(api, docId, suggestion, tabId) {
   const { startIndex, endIndex } = suggestion.position;
   let response;
 
   switch (suggestion.type) {
     case 'replace':
-      response = await googleApi.replaceText(docId, startIndex, endIndex, suggestion.suggested_text, tabId, 'SUGGEST');
+      response = await api.replaceText(docId, startIndex, endIndex, suggestion.suggested_text, tabId, 'SUGGEST');
       break;
     case 'delete':
-      response = await googleApi.deleteText(docId, startIndex, endIndex, tabId, 'SUGGEST');
+      response = await api.deleteText(docId, startIndex, endIndex, tabId, 'SUGGEST');
       break;
     case 'insert':
       // original_text marks the position; insert after it
-      response = await googleApi.insertText(docId, endIndex, suggestion.suggested_text, tabId, 'SUGGEST');
+      response = await api.insertText(docId, endIndex, suggestion.suggested_text, tabId, 'SUGGEST');
       break;
     default:
       return [];
@@ -117,20 +129,40 @@ async function applySuggestedEdit(docId, suggestion, tabId) {
   return extractCreatedSuggestionIds(response);
 }
 
-/**
- * Initialize Claude API with stored key
- */
-async function initClaudeApi() {
-  const { anthropicApiKey, claudeModel } = await chrome.storage.sync.get(['anthropicApiKey', 'claudeModel']);
-  if (anthropicApiKey) {
-    if (claudeApi) {
-      claudeApi.setApiKey(anthropicApiKey);
-      claudeApi.setModel(claudeModel || DEFAULT_MODEL);
-    } else {
-      claudeApi = new ClaudeAPI(anthropicApiKey, claudeModel || DEFAULT_MODEL);
-    }
+// Snapshot the model and payment choice for one action. Changing a setting
+// during generation must not relabel comments or authorize a paid request.
+async function initClaudeApi(request = {}) {
+  const { openrouterApiKey, claudeModel } = await chrome.storage.sync.get(['openrouterApiKey', 'claudeModel']);
+  const model = resolveModel(claudeModel);
+  const keys = ['billingMode', 'fableIncluded'];
+  const fileKey = attachmentKey(request.docId);
+  if (request.attachmentVersion !== undefined) keys.push(fileKey);
+  if (model.startsWith('~') || request.type === 'multiReview') keys.push(CATALOG_KEY);
+  const local = await chrome.storage.local.get(keys);
+  const mode = billingMode(local.billingMode);
+  const files = selectedAttachments(local[fileKey], request.attachmentVersion);
+  if (request.billingMode && (request.billingMode !== mode || request.model !== model)) {
+    throw new Error('The model or billing choice changed. Please try again.');
   }
-  return claudeApi;
+  if (mode === 'openrouter' && !openrouterApiKey) {
+    throw new Error('Add your OpenRouter API key in Settings or choose Subscription only.');
+  }
+  // Background operations (style learning) have no user to ask for a paid retry.
+  const approveRetry = request.requestId && mode === 'preferred' ? async (target = model, phase) => {
+    if (!openrouterApiKey) throw new Error('Subscription limit reached. No OpenRouter key is configured.');
+    const reply = await chrome.runtime.sendMessage({
+      type: 'confirmOpenRouter', requestId: request.requestId, model: target, ...(phase && { phase })
+    }).catch(() => null);
+    if (reply?.approved !== true) return false;
+    const current = await chrome.storage.local.get(['billingMode', fileKey]);
+    selectedAttachments(current[fileKey], request.attachmentVersion);
+    const saved = await chrome.storage.sync.get(['openrouterApiKey', 'claudeModel']);
+    return current.billingMode === mode && resolveModel(saved.claudeModel) === model &&
+      saved.openrouterApiKey === openrouterApiKey;
+  } : null;
+  return new ClaudeAPI(openrouterApiKey, model, {
+    mode, fableIncluded: local.fableIncluded, catalog: local[CATALOG_KEY], approveRetry
+  }, files);
 }
 
 /**
@@ -151,13 +183,11 @@ function sendProgress(progress, text) {
  * @param {string} docId - The document ID
  * @param {string|null} tabId - The tab ID (for multi-tab documents)
  */
-async function getSuggestions(docId, tabId = null, instructions = null) {
+async function getSuggestions(docId, tabId, request) {
   try {
-    // Ensure we have Claude API initialized
-    await initClaudeApi();
-    if (!claudeApi) {
-      return { error: 'api_key_required' };
-    }
+    await requireEditor();
+    const { instructions } = request;
+    const claudeApi = await initClaudeApi(request);
 
     sendProgress(10, 'Authenticating with Google...');
 
@@ -195,7 +225,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
     const cacheKey = tabId ? `${docId}:${tabId}` : docId;
     documentCache.set(cacheKey, { document, parsed, parser, tabId: parsed.tabId });
 
-    sendProgress(50, 'Analyzing with Claude...');
+    sendProgress(50, 'Analyzing the document...');
 
     // Get editing preferences
     const { editingStyle, focusAreas } = await chrome.storage.sync.get([
@@ -217,17 +247,22 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
 
     sendProgress(75, 'Validating suggestions...');
 
+    const writer = googleApi.atRevision(docId, document.revisionId);
     // Validate suggestions against document
     const validatedSuggestions = [];
     for (const suggestion of result.suggestions) {
       const validation = parser.validateSuggestion(suggestion);
-      if (validation.isValid) {
+      const overlaps = validation.isValid && validatedSuggestions.some(({ position }) =>
+        position.startIndex < validation.position.endIndex && validation.position.startIndex < position.endIndex);
+      if (validation.isValid && !overlaps) {
         validatedSuggestions.push({
           ...suggestion,
-          position: validation.position
+          position: validation.position,
+          targetTab: parsed.tabId,
+          repeated: parsed.text.indexOf(suggestion.original_text) !== parsed.text.lastIndexOf(suggestion.original_text)
         });
       } else {
-        console.warn('Invalid suggestion (text not found):', suggestion.original_text);
+        console.warn('Skipped an ambiguous, missing or overlapping suggestion.');
       }
     }
 
@@ -250,6 +285,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
     // Track what actually made it into the doc so the UI can report failures
     // instead of them vanishing into the console
     const docWrite = {
+      skipped: result.suggestions.length - validatedSuggestions.length,
       suggested: 0,
       highlighted: 0,
       commentsPosted: 0,
@@ -268,9 +304,10 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
 
     const postAnchoredExplanation = async (suggestion, content) => {
       try {
-        await postComment(docId, content, suggestion.position, actualTabId, suggestion.original_text);
+        await postComment(writer, docId, content, suggestion.position, actualTabId, suggestion.original_text);
         docWrite.commentsPosted++;
       } catch (commentError) {
+        if (commentError.stale) throw commentError;
         console.error('Could not post explanation comment:', commentError);
         docWrite.commentsFailed++;
         recordError(commentError);
@@ -279,12 +316,13 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
 
     for (const suggestion of sortedSuggestions) {
       if (!suggestion.position) continue;
+      await requireEditor();
 
       // Feedback-only items: an anchored comment, no text change
       if (suggestion.type === 'comment_only') {
         await postAnchoredExplanation(
           suggestion,
-          `${AI_ATTRIBUTION} — feedback [${suggestion.category}]:\n${suggestion.explanation}`
+          `${aiAttribution(claudeApi)} — feedback [${suggestion.category}]:\n${suggestion.explanation}`
         );
         suggestion.applied = 'comment';
         continue;
@@ -298,13 +336,13 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
         if (suggestionReplies === false) {
           await postAnchoredExplanation(
             suggestion,
-            `${AI_ATTRIBUTION} — why I suggested this edit [${suggestion.category}]:\n${suggestion.explanation}`
+            `${aiAttribution(claudeApi)} — why I suggested this edit [${suggestion.category}]:\n${suggestion.explanation}`
           );
           explained = true;
         }
 
         try {
-          suggestion.suggestionIds = await applySuggestedEdit(docId, suggestion, actualTabId);
+          suggestion.suggestionIds = await applySuggestedEdit(writer, docId, suggestion, actualTabId);
           suggestion.applied = 'suggested';
           docWrite.suggested++;
 
@@ -315,10 +353,10 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
               if (!suggestion.suggestionIds?.length) {
                 throw new Error('No suggestion ID returned to reply to');
               }
-              await googleApi.addSuggestionReply(
+              await writer.addSuggestionReply(
                 docId,
                 suggestion.suggestionIds[0],
-                `${AI_ATTRIBUTION} [${suggestion.category}]: ${suggestion.explanation}`
+                `${aiAttribution(claudeApi)} [${suggestion.category}]: ${suggestion.explanation}`
               );
               docWrite.commentsPosted++;
               if (suggestionReplies === undefined) {
@@ -326,17 +364,19 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
                 await setCapability('suggestionReplies', true);
               }
             } catch (replyError) {
+              if (replyError.stale) throw replyError;
               console.warn('Suggestion-thread reply failed, using anchored comment:', replyError.message);
               suggestionReplies = false;
               await setCapability('suggestionReplies', false);
               await postAnchoredExplanation(
                 suggestion,
-                `${AI_ATTRIBUTION} — why I suggested this edit [${suggestion.category}]:\n${suggestion.explanation}`
+                `${aiAttribution(claudeApi)} — why I suggested this edit [${suggestion.category}]:\n${suggestion.explanation}`
               );
             }
           }
           continue;
         } catch (suggestError) {
+          if (suggestError.stale) throw suggestError;
           console.warn('Suggest-mode edit failed (Developer Preview not enabled?), falling back to highlights:', suggestError);
           nativeSuggestMode = false;
           await setCapability('suggestMode', false);
@@ -348,12 +388,12 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
       if (!explained) {
         await postAnchoredExplanation(
           suggestion,
-          `${AI_ATTRIBUTION} — suggested edit [${suggestion.category}]:\n${suggestion.explanation}\n\nSuggested: ${suggestion.suggested_text || '(delete)'}`
+          `${aiAttribution(claudeApi)} — suggested edit [${suggestion.category}]:\n${suggestion.explanation}\n\nSuggested: ${suggestion.suggested_text || '(delete)'}`
         );
       }
 
       try {
-        await googleApi.highlightText(
+        await writer.highlightText(
           docId,
           suggestion.position.startIndex,
           suggestion.position.endIndex,
@@ -363,6 +403,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
         suggestion.applied = 'highlighted';
         docWrite.highlighted++;
       } catch (highlightError) {
+        if (highlightError.stale) throw highlightError;
         console.error('Error highlighting:', highlightError);
         docWrite.editsFailed++;
         recordError(highlightError);
@@ -379,11 +420,12 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
     // which suggested edits further down don't shift.
     const overview = result.overview || '';
     if (overview) {
+      await requireEditor();
       try {
         const overviewPosition = parser.getDocumentRange(0, Math.min(parsed.text.length, 80));
         await postComment(
-          docId,
-          `${AI_ATTRIBUTION} — overall feedback on this document:\n\n${overview}`,
+          writer, docId,
+          `${aiAttribution(claudeApi)} — overall feedback on this document:\n\n${overview}`,
           overviewPosition,
           actualTabId,
           null
@@ -405,7 +447,7 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
     suggestionCache.set(docId, validatedSuggestions);
 
     // Store context in chat manager for later discussions
-    const contextDocId = tabId ? `${docId}:${tabId}` : docId;
+    const contextDocId = conversationKey(docId, tabId);
     chatManager.setDocumentContext(contextDocId, {
       text: parsed.text,
       title: parsed.title,
@@ -430,12 +472,10 @@ async function getSuggestions(docId, tabId = null, instructions = null) {
  * @param {string|null} tabId - The tab ID (for multi-tab documents)
  * @param {Object} options - { persona, instructions, postComments }
  */
-async function getReview(docId, tabId = null, { persona = 'balanced', instructions = null, postComments = true } = {}) {
+async function getReview(docId, tabId, request) {
   try {
-    await initClaudeApi();
-    if (!claudeApi) {
-      return { error: 'api_key_required' };
-    }
+    const { persona = 'balanced', instructions = null, postComments = true } = request;
+    const claudeApi = await initClaudeApi(request);
 
     sendProgress(10, 'Authenticating with Google...');
 
@@ -456,19 +496,35 @@ async function getReview(docId, tabId = null, { persona = 'balanced', instructio
       return { error: 'Document is empty' };
     }
 
-    sendProgress(45, 'Reading like a human reviewer...');
+    const multi = request.type === 'multiReview';
+    if (!multi) sendProgress(45, 'Reading like a human reviewer...');
 
     const styleContext = await styleManager.buildStyleContext();
 
-    const review = await claudeApi.getDocumentReview(parsed.text, {
+    const options = {
+      mode: await currentWritingMode(request.writingMode),
       persona,
       documentTitle: parsed.title,
       customInstructions: instructions,
       styleContext: styleContext || null
-    });
+    };
+    if (multi) {
+      const progress = (done, total, comparing = false) => {
+        chrome.runtime.sendMessage({
+          type: 'panelProgress', requestId: request.requestId,
+          progress: comparing ? 85 : 30 + 45 * done / total,
+          text: comparing ? 'Comparing independent reviews…' : `Reviewed by ${done} of ${total} models…`
+        }).catch(() => {});
+      };
+      progress(0, request.models?.length);
+      // Deliberately return before creating a writer or posting a Drive comment.
+      return await compareReviews(claudeApi, request, parsed.text, options, progress);
+    }
+    const review = await claudeApi.getDocumentReview(parsed.text, options);
 
     sendProgress(75, 'Adding margin comments to the doc...');
 
+    const writer = postComments && document.revisionId ? googleApi.atRevision(docId, document.revisionId) : null;
     // Post each margin comment to the Google Doc, anchored to its quote
     const kindLabels = {
       praise: '👏 Praise',
@@ -485,11 +541,12 @@ async function getReview(docId, tabId = null, { persona = 'balanced', instructio
       // Anchor the comment to the quoted passage's exact range when we can
       // find it; postComment falls back to a Drive API quoted comment.
       const position = comment.quote ? parser.findTextPosition(comment.quote) : null;
+      if (!position) continue;
 
       try {
         const result = await postComment(
-          docId,
-          `${AI_ATTRIBUTION} — ${kindLabels[comment.kind] || comment.kind}:\n${comment.comment}`,
+          writer, docId,
+          `${aiAttribution(claudeApi)} — ${kindLabels[comment.kind] || comment.kind}:\n${comment.comment}`,
           position,
           parsed.tabId,
           comment.quote || null
@@ -497,12 +554,13 @@ async function getReview(docId, tabId = null, { persona = 'balanced', instructio
         comment.posted = true;
         comment.anchored = result.anchored;
       } catch (commentError) {
+        if (commentError.stale) throw commentError;
         console.warn('Could not post review comment:', commentError);
       }
     }
 
     // Store context so the chat can discuss the review
-    const contextKey = tabId ? `${docId}:${tabId}` : docId;
+    const contextKey = conversationKey(docId, tabId);
     chatManager.setDocumentContext(contextKey, {
       text: parsed.text,
       title: parsed.title,
@@ -519,71 +577,24 @@ async function getReview(docId, tabId = null, { persona = 'balanced', instructio
   }
 }
 
-/**
- * Find and remove the highlight associated with a suggestion.
- * Tries exact text match, then context-based approximate match,
- * then scans the document for highlighted ranges by color.
- * @returns {{ position: Object|null, alreadyModified: boolean }}
- */
+// Never remove formatting from an approximate match.
 async function findAndRemoveHighlight(docId, suggestion, tabId = null) {
+  if (suggestion.applied !== 'highlighted') throw new Error('No matching highlight was created.');
   const document = await googleApi.getDocument(docId, true, 'SUGGESTIONS_INLINE');
   const parser = new DocumentParser();
   const parsed = parser.parse(document, tabId);
-  const actualTabId = parsed.tabId;
-
-  // Strategy 1: Exact text match
-  const position = parser.findTextPosition(
-    suggestion.original_text,
-    suggestion.context_before,
-    suggestion.context_after
-  );
-
-  if (position) {
-    try {
-      await googleApi.removeHighlight(docId, position.startIndex, position.endIndex, actualTabId);
-    } catch (e) {
-      console.warn('Could not remove highlight:', e);
-    }
-    return { position, alreadyModified: false, actualTabId, parser, parsed };
+  const { original_text: original, context_before: before, context_after: after } = suggestion;
+  const position = parser.findTextPosition(original, before, after);
+  // If a duplicate disappeared, the remaining instance might be the wrong one.
+  const lostAnchor = suggestion.repeated && position && (
+    !parsed.text.slice(0, position.textStart).endsWith(before || '') ||
+    !parsed.text.slice(position.textEnd).startsWith(after || ''));
+  if (!position || lostAnchor || suggestion.targetTab !== parsed.tabId) {
+    throw new Error('Passage changed or matches more than once. No change made.');
   }
-
-  // Strategy 2: Scan document for our highlight color and match to this suggestion
-  let body = null;
-  if (document.tabs && document.tabs.length > 0) {
-    let targetTab = tabId ? parser.findTab(document, tabId) : document.tabs[0];
-    if (!targetTab) targetTab = document.tabs[0];
-    body = targetTab.documentTab?.body;
-  } else {
-    body = document.body;
-  }
-
-  const highlightedRanges = DocumentParser.findHighlightedRanges(body, HIGHLIGHT_COLOR);
-  const bestMatch = parser.findBestHighlightMatch(highlightedRanges, suggestion);
-
-  if (bestMatch) {
-    try {
-      await googleApi.removeHighlight(docId, bestMatch.startIndex, bestMatch.endIndex, actualTabId);
-    } catch (e) {
-      console.warn('Could not remove highlight from matched range:', e);
-    }
-    return { position: null, alreadyModified: true, actualTabId, parser, parsed };
-  }
-
-  // Strategy 3: Approximate position from context
-  const approxPosition = parser.findApproximatePosition(
-    suggestion.context_before,
-    suggestion.context_after
-  );
-
-  if (approxPosition) {
-    try {
-      await googleApi.removeHighlight(docId, approxPosition.startIndex, approxPosition.endIndex, actualTabId);
-    } catch (e) {
-      console.warn('Could not remove highlight from approximate area:', e);
-    }
-  }
-
-  return { position: null, alreadyModified: true, actualTabId, parser, parsed };
+  const writer = googleApi.atRevision(docId, document.revisionId);
+  await writer.removeHighlight(docId, position.startIndex, position.endIndex, parsed.tabId);
+  return { position, actualTabId: parsed.tabId, writer };
 }
 
 /**
@@ -595,6 +606,7 @@ async function acceptSuggestion(docId, suggestion, tabId = null) {
     // AcceptSuggestionRequest is Developer Preview, so it can fail for accounts
     // not in the program — in that case the user accepts it in the Docs UI.
     if (suggestion.applied === 'suggested') {
+      if (tabId && suggestion.targetTab !== tabId) throw new Error('The active tab changed.');
       if (suggestion.suggestionIds?.length) {
         try {
           await googleApi.acceptSuggestions(docId, suggestion.suggestionIds);
@@ -613,15 +625,10 @@ async function acceptSuggestion(docId, suggestion, tabId = null) {
 
     const result = await findAndRemoveHighlight(docId, suggestion, tabId);
 
-    if (result.alreadyModified) {
-      return { success: true, alreadyModified: true };
-    }
-
-    // Apply the change based on type
-    const { position, actualTabId } = result;
+    const { position, actualTabId, writer } = result;
     switch (suggestion.type) {
       case 'replace':
-        await googleApi.replaceText(
+        await writer.replaceText(
           docId,
           position.startIndex,
           position.endIndex,
@@ -631,7 +638,7 @@ async function acceptSuggestion(docId, suggestion, tabId = null) {
         break;
 
       case 'delete':
-        await googleApi.deleteText(
+        await writer.deleteText(
           docId,
           position.startIndex,
           position.endIndex,
@@ -641,7 +648,7 @@ async function acceptSuggestion(docId, suggestion, tabId = null) {
 
       case 'insert':
         // For insert, original_text marks the position, insert after it
-        await googleApi.insertText(
+        await writer.insertText(
           docId,
           position.endIndex,
           suggestion.suggested_text,
@@ -671,6 +678,7 @@ async function rejectSuggestion(docId, suggestion, tabId = null) {
     // RejectSuggestionRequest is Developer Preview, so it can fail for accounts
     // not in the program — in that case the user rejects it in the Docs UI.
     if (suggestion.applied === 'suggested') {
+      if (tabId && suggestion.targetTab !== tabId) throw new Error('The active tab changed.');
       if (suggestion.suggestionIds?.length) {
         try {
           await googleApi.rejectSuggestions(docId, suggestion.suggestionIds);
@@ -687,39 +695,23 @@ async function rejectSuggestion(docId, suggestion, tabId = null) {
       return { success: true };
     }
 
-    const result = await findAndRemoveHighlight(docId, suggestion, tabId);
-    return { success: true, alreadyModified: result.alreadyModified };
+    await findAndRemoveHighlight(docId, suggestion, tabId);
+    return { success: true };
   } catch (error) {
     console.error('Error rejecting suggestion:', error);
     return { error: error.message };
   }
 }
 
-/**
- * Make sure the cached document text for a conversation is present and fresh.
- * Refetches when missing or stale, since the user is editing the doc live.
- */
+// Fetch a fresh draft for each turn. A missing tab or failed fetch must never
+// silently substitute text cached from an earlier version.
 async function ensureDocumentContext(contextKey, docId, tabId = null) {
-  if (chatManager.hasDocumentText(contextKey) && !chatManager.isDocumentTextStale(contextKey)) {
-    return true;
-  }
-
-  try {
-    await googleApi.authenticate();
-    const document = await googleApi.getDocument(docId, true);
-    const parser = new DocumentParser();
-    const parsed = parser.parse(document, tabId);
-    chatManager.setDocumentContext(contextKey, {
-      text: parsed.text,
-      title: parsed.title,
-      tabId: parsed.tabId,
-      tabs: parsed.tabs
-    });
-    return true;
-  } catch (fetchError) {
-    console.warn('Could not fetch document for context:', fetchError);
-    return chatManager.hasDocumentText(contextKey);
-  }
+  await googleApi.authenticate();
+  const document = await googleApi.getDocument(docId, true, 'SUGGESTIONS_INLINE');
+  const parser = new DocumentParser();
+  const parsed = parser.parse(document, tabId);
+  chatManager.setDocumentContext(contextKey, parsed);
+  return { document, parser, parsed };
 }
 
 /**
@@ -728,7 +720,7 @@ async function ensureDocumentContext(contextKey, docId, tabId = null) {
  * prefix the extension writes on every comment it posts.
  */
 function isClaudePost(content) {
-  return typeof content === 'string' && content.trimStart().startsWith(AI_ATTRIBUTION);
+  return typeof content === 'string' && AI_ATTRIBUTION_PATTERN.test(content.trimStart());
 }
 
 /**
@@ -736,9 +728,10 @@ function isClaudePost(content) {
  */
 function stripAttribution(content) {
   let text = String(content || '').trim();
-  if (!text.startsWith(AI_ATTRIBUTION)) return text;
+  const banner = text.match(AI_ATTRIBUTION_PATTERN);
+  if (!banner) return text;
 
-  text = text.substring(AI_ATTRIBUTION.length);
+  text = text.substring(banner[0].length);
 
   // The banner is followed by an optional "— label" and a colon, then the body
   const newlineIdx = text.indexOf('\n');
@@ -767,75 +760,78 @@ function normalizeThread(comment) {
 
   const posts = [
     toPost(comment, true),
-    ...(comment.replies || []).filter(r => !r.deleted && r.content).map(r => toPost(r, false))
+    ...(comment.replies || []).filter(r => !r.deleted && r.content?.trim()).map(r => toPost(r, false))
   ];
 
   const last = posts[posts.length - 1];
-  const claudeIsInThread = posts.some(p => p.isClaude);
+  // The AI posts under the user's account too. Keep human-started personal
+  // threads opt-in even after the AI has answered once.
+  const personal = comment.author?.me === true && !posts[0].isClaude;
+  const eligible = personal || posts.some(p => p.isClaude);
 
   return {
     id: comment.id,
+    modifiedTime: comment.modifiedTime,
     quote: comment.quotedFileContent?.value || '',
     resolved: Boolean(comment.resolved),
     posts,
     lastPost: last,
-    // Only continue threads Claude is actually part of — never barge into a
-    // conversation between two humans.
-    needsReply: !comment.resolved && claudeIsInThread && !last.isClaude
+    personal,
+    needsReply: eligible && !comment.deleted && !comment.resolved && !!comment.content?.trim()
+      && !last.isRoot && !last.isClaude
   };
 }
 
 /**
- * List the document's comment threads, flagging the ones where someone has
- * replied to Claude and is waiting on an answer.
+ * Only send eligible threads to the sidebar. Checking never calls the model.
  */
 async function getCommentThreads(docId) {
   try {
     await googleApi.authenticate();
     const { comments } = await googleApi.listComments(docId);
     const threads = (comments || [])
-      .filter(c => !c.deleted && c.content)
-      .map(normalizeThread);
+      .map(normalizeThread)
+      .filter(thread => thread.needsReply);
 
-    return {
-      threads,
-      awaitingReply: threads.filter(t => t.needsReply).length
-    };
+    return { threads, awaitingReply: threads.length };
   } catch (error) {
     console.error('Error listing comment threads:', error);
     return { error: error.message };
   }
 }
 
+const pendingReplies = new Set();
+
+// Drive updates modifiedTime when a comment or any of its replies changes.
+// Recheck the target both before generating and just before posting.
+async function readReplyTarget(docId, threadId, target) {
+  const thread = normalizeThread(await googleApi.getComment(docId, threadId));
+  if (!thread.needsReply || thread.id !== threadId || !target?.lastPostId ||
+      target.lastPostId !== thread.lastPost.id || target.modifiedTime !== thread.modifiedTime ||
+      target.personal !== thread.personal) {
+    throw new Error('The thread changed or no longer needs a reply. Click Check to refresh.');
+  }
+  return thread;
+}
+
 /**
- * Generate and post Claude's reply to one comment thread.
+ * Generate and post an AI reply to one comment thread.
  * The whole document goes along as context, with the commented passage marked
  * in place, so the reply reads the passage where it actually sits.
  */
-async function replyToCommentThread(docId, threadId, tabId = null, { persona = 'balanced', instructions = null } = {}) {
+async function replyToCommentThread(docId, threadId, tabId, request) {
+  const { persona = 'balanced', instructions = null, target } = request;
+  const key = `${docId}:${threadId}`;
+  if (pendingReplies.has(key)) return { error: 'A reply is already in progress.' };
+  pendingReplies.add(key);
   try {
-    await initClaudeApi();
-    if (!claudeApi) {
-      return { error: 'API key not configured' };
-    }
+    const claudeApi = await initClaudeApi(request);
 
     await googleApi.authenticate();
 
-    const { comments } = await googleApi.listComments(docId);
-    const comment = (comments || []).find(c => c.id === threadId && !c.deleted);
-    if (!comment) {
-      return { error: 'Comment thread not found — it may have been deleted' };
-    }
+    const thread = await readReplyTarget(docId, threadId, target);
 
-    const thread = normalizeThread(comment);
-    if (thread.resolved) {
-      return { error: 'That thread is already resolved' };
-    }
-    if (thread.lastPost.isClaude) {
-      return { error: 'Claude already has the last word in that thread' };
-    }
-
-    const contextKey = tabId ? `${docId}:${tabId}` : docId;
+    const contextKey = conversationKey(docId, tabId);
     await ensureDocumentContext(contextKey, docId, tabId);
     const conversation = chatManager.getConversation(contextKey);
 
@@ -846,6 +842,7 @@ async function replyToCommentThread(docId, threadId, tabId = null, { persona = '
     const styleContext = await styleManager.buildStyleContext();
 
     const replyText = (await claudeApi.getCommentReply(documentContext, thread.posts, {
+      mode: await currentWritingMode(request.writingMode),
       persona,
       documentTitle: conversation.documentTitle,
       quote: thread.quote || null,
@@ -854,35 +851,33 @@ async function replyToCommentThread(docId, threadId, tabId = null, { persona = '
     })).trim();
 
     if (!replyText) {
-      return { error: 'Claude returned an empty reply' };
+      return { error: 'The model returned an empty reply' };
     }
+    await readReplyTarget(docId, threadId, target);
 
-    await googleApi.replyToComment(docId, threadId, `${AI_ATTRIBUTION}:\n${replyText}`);
+    await googleApi.replyToComment(docId, threadId, `${aiAttribution(claudeApi)}:\n${replyText}`);
 
     return { threadId, reply: replyText, quote: thread.quote };
-  } catch (error) {
-    console.error('Error replying to comment thread:', error);
-    return { error: error.message };
+  } finally {
+    pendingReplies.delete(key);
   }
 }
 
 /**
  * Handle chat message
  */
-async function handleChatMessage(docId, userMessage, suggestions, tabId = null, { instructions = null, selection = null } = {}) {
-  try {
-    // Ensure Claude API is initialized
-    await initClaudeApi();
-    if (!claudeApi) {
-      return { error: 'API key not configured' };
-    }
-
-    // Use combined key for tab-aware context
-    const contextKey = tabId ? `${docId}:${tabId}` : docId;
+async function handleChatMessage(docId, userMessage, suggestions, tabId, request) {
+  const { instructions = null, selection = null } = request;
+  const contextKey = conversationKey(docId, tabId);
+  const { task, sourceId } = request;
+  return chatManager.sendMessage(contextKey, userMessage, selection, async (messages, history) => {
+    const mode = await currentWritingMode(request.writingMode);
+    const brief = prepareSketch(task, sourceId, history, messages, selection) || userMessage;
+    const claudeApi = await initClaudeApi(request);
 
     // Every chat turn gets the whole document as context — including turns
     // about a selected passage, which only makes sense read in context.
-    await ensureDocumentContext(contextKey, docId, tabId);
+    const { parser } = await ensureDocumentContext(contextKey, docId, tabId);
 
     // Update suggestions context if provided
     if (suggestions && suggestions.length > 0) {
@@ -894,27 +889,13 @@ async function handleChatMessage(docId, userMessage, suggestions, tabId = null, 
       chatManager.setDocumentContext(contextKey, { instructions });
     }
 
-    // Add user message to history
-    chatManager.addMessage(contextKey, 'user', userMessage);
-
     // Build system prompt with document context and style
     const styleContext = await styleManager.buildStyleContext();
-    const systemPrompt = chatManager.buildSystemPrompt(contextKey, styleContext || null, { selection });
-
-    // Get conversation messages
-    const messages = chatManager.getMessages(contextKey);
-
-    // Send to Claude
-    const reply = await claudeApi.sendChatMessage(systemPrompt, messages);
-
-    // Add assistant response to history
-    chatManager.addMessage(contextKey, 'assistant', reply);
-
-    return { reply };
-  } catch (error) {
-    console.error('Error in chat:', error);
-    return { error: error.message };
-  }
+    const systemPrompt = chatManager.buildSystemPrompt(contextKey, styleContext || null, { selection, mode, task });
+    const answer = await claudeApi.sendChatMessage(systemPrompt, messages);
+    if (mode === 'editor' && !task) return parseChatReply(answer, parser, selection);
+    return parseWritingReply(answer, task, brief);
+  }, request.refineId);
 }
 
 /**
@@ -925,19 +906,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const handleAsync = async () => {
     switch (message.type) {
       case 'getSuggestions':
-        return await getSuggestions(message.docId, message.tabId, message.instructions);
+        return await getSuggestions(message.docId, message.tabId, message);
 
+      case 'multiReview':
       case 'getReview':
-        return await getReview(message.docId, message.tabId, {
-          persona: message.persona,
-          instructions: message.instructions,
-          postComments: message.postComments !== false
-        });
+        return await getReview(message.docId, message.tabId, message);
 
       case 'acceptSuggestion':
+        await requireEditor();
         return await acceptSuggestion(message.docId, message.suggestion, message.tabId);
 
       case 'rejectSuggestion':
+        await requireEditor();
         return await rejectSuggestion(message.docId, message.suggestion, message.tabId);
 
       case 'authenticate':
@@ -961,28 +941,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return { received: true };
 
       case 'sendChatMessage':
-        return await handleChatMessage(message.docId, message.message, message.suggestions, message.tabId, {
-          instructions: message.instructions,
-          selection: message.selection
-        });
+        return await handleChatMessage(message.docId, message.message, message.suggestions, message.tabId, message);
+
+      case 'applyChatEdit': {
+        const key = conversationKey(message.docId, message.tabId);
+        await requireEditor();
+        return applyChatEdit(chatManager, googleApi, key, message, requireEditor);
+      }
 
       case 'getCommentThreads':
         return await getCommentThreads(message.docId);
 
       case 'replyToCommentThread':
-        return await replyToCommentThread(message.docId, message.threadId, message.tabId, {
-          persona: message.persona,
-          instructions: message.instructions
-        });
+        return await replyToCommentThread(message.docId, message.threadId, message.tabId, message);
 
       case 'getChatHistory': {
-        const historyKey = message.tabId ? `${message.docId}:${message.tabId}` : message.docId;
-        return { history: chatManager.getHistory(historyKey) };
+        const historyKey = conversationKey(message.docId, message.tabId);
+        return { history: await chatManager.getHistory(historyKey) };
       }
 
       case 'clearChatHistory': {
-        const clearKey = message.tabId ? `${message.docId}:${message.tabId}` : message.docId;
-        chatManager.clearConversation(clearKey);
+        const clearKey = conversationKey(message.docId, message.tabId);
+        await chatManager.clearConversation(clearKey);
         return { success: true };
       }
 
@@ -1023,11 +1003,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (shouldRegen) {
           // Trigger profile regeneration in the background
           try {
-            await initClaudeApi();
-            if (claudeApi) {
-              await styleManager.generateStyleProfile(claudeApi);
-              console.log('Style profile regenerated after feedback threshold');
-            }
+            const claudeApi = await initClaudeApi();
+            await styleManager.generateStyleProfile(claudeApi);
+            console.log('Style profile regenerated after feedback threshold');
           } catch (regenError) {
             console.warn('Failed to regenerate style profile:', regenError);
           }
@@ -1045,7 +1023,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }
   };
 
-  handleAsync().then(sendResponse);
+  handleAsync().then(sendResponse, error => sendResponse({ error: error.message }));
   return true; // Indicates async response
 });
 
@@ -1056,11 +1034,4 @@ chrome.runtime.onInstalled.addListener(() => {
   // Set up side panel to open on action click
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true })
     .catch((error) => console.error('Error setting panel behavior:', error));
-});
-
-// Listen for storage changes to update API key
-chrome.storage.onChanged.addListener((changes, namespace) => {
-  if (namespace === 'sync' && (changes.anthropicApiKey || changes.claudeModel)) {
-    initClaudeApi();
-  }
 });

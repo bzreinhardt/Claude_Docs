@@ -1,19 +1,22 @@
 # Claude Google Docs Editor
 
-A Chrome extension that lets Claude review Google Docs and suggest edits like a human collaborator. The extension uses the Google Docs API to read document content, sends it to Claude for analysis, and can highlight suggestions directly in the document.
+A Chrome and Brave extension for editing, reviewing, and discussing Google Docs with Claude, GPT, Gemini, and other models. Use subscriptions through a local macOS companion or pay for requests through OpenRouter.
 
 ## Features
 
 - **Document Analysis**: Analyzes Google Docs content for grammar, clarity, conciseness, and tone
 - **Human-Like Reviews**: Get a whole-document review from a chosen reviewer persona (balanced editor, tough editor, supportive peer, target reader, or subject-matter expert) — an overall assessment in the sidebar plus margin comments anchored to passages in the doc
-- **Model Selection**: Choose which Claude model to use (Opus 4.8, Sonnet 5, or Haiku 4.5) from Settings or the sidebar
-- **Native Suggested Edits**: Claude's edits appear as real Google Docs suggestions (strikethrough + suggested text), exactly like a human collaborator in Suggesting mode — accept or reject them in the doc or from the sidebar. Requires the [Docs API Developer Preview](https://developers.google.com/workspace/preview); falls back to inline highlighting plus explanatory comments otherwise (the sidebar tells you which mode was used).
+- **Model Selection**: The sidebar and Settings automatically pick up new models from OpenRouter. Choose a specific version or follow a family with **Latest**.
+- **Native Suggested Edits**: AI edits appear as real Google Docs suggestions (strikethrough + suggested text), exactly like a human collaborator in Suggesting mode — accept or reject them in the doc or from the sidebar. Requires the [Docs API Developer Preview](https://developers.google.com/workspace/preview); falls back to inline highlighting plus explanatory comments otherwise (the sidebar tells you which mode was used).
 - **Comments**: Explains each suggested edit as a reply inside the suggestion's own thread (same margin card as the change, via the preview `AddCommentReplyRequest` with `suggestionId`); falls back to a comment anchored to the passage, then to Drive API quoted comments
-- **Clear AI Attribution**: Suggestions and comments are authored by your Google account (that's how OAuth works), so every comment is prefixed with "🤖 Claude (AI)" to make its origin unmistakable to collaborators
+- **Clear AI Attribution**: Suggestions and comments are authored by your Google account (that's how OAuth works), so every comment is prefixed with the AI that wrote it (e.g. "🤖 Claude (AI)") to make its origin unmistakable to collaborators
 - **High-Level Feedback**: Alongside concrete edits, the edit pass posts an overall assessment as a comment at the top of the doc, plus passage-anchored feedback comments (structure, argument, flow) that don't propose a specific text change
-- **Chat Interface**: Discuss suggestions or ask questions about your document
-- **Selection Support**: Select text and ask Claude about specific passages, always with the whole document as context
-- **Comment Threads**: Reply to Claude's comments in the doc and have it answer back in the same margin thread
+- **Writing modes** — Coach offers alternatives and step-by-step sketches, Critic focuses on feedback, and Editor enables changes to the draft.
+- **Chat** — Ask questions, refine a rewrite in conversation and apply the version you choose as a suggested edit.
+- **Attachments**: Give the model instructions, examples or other material from files and Google Docs. Each Doc has its own set.
+- **Selection Support**: Select text and ask about specific passages, always with the whole document as context
+- **Comment Threads**: Ask the AI to answer a reply in a margin thread you or the AI started
+- **Multi-model review** — Compare two or three independent reviews in the sidebar. Expand each reviewer’s feedback to check the synthesis.
 - **Multi-Tab Support**: Works with Google Docs' tab feature (multiple tabs within a single document)
 
 ## Architecture
@@ -28,14 +31,19 @@ google-docs-claude-editor/
 ├── sidebar/
 │   ├── sidebar.html           # Main UI panel
 │   ├── sidebar.js             # Sidebar controller
+│   ├── attachments.js         # Per-Doc file picker, notes and previews
 │   └── sidebar.css            # Styles
 ├── popup/
 │   ├── popup.html/js/css      # Extension popup (minimal)
 ├── options/
-│   ├── options.html/js/css    # Settings page for API key
+│   ├── options.html/js/css    # Billing, model and writing preferences
 ├── lib/
 │   ├── google-api.js          # Google Docs/Drive API wrapper
-│   ├── claude-api.js          # Anthropic Claude API wrapper
+│   ├── claude-api.js          # Editing prompts and OpenRouter requests
+│   ├── billing.js             # Subscription routing and paid retry checks
+│   ├── attachments.js         # Text import, local storage and model context
+│   ├── model-catalog.js       # Fetch and filter OpenRouter chat models
+│   ├── model-picker.js        # Shared sidebar and Settings menu
 │   ├── document-parser.js     # Parses Google Docs JSON to text
 │   └── chat-manager.js        # Manages conversation history
 └── icons/
@@ -51,7 +59,7 @@ google-docs-claude-editor/
    - Google Drive API enabled
    - OAuth 2.0 credentials (Chrome Extension type)
 
-2. **Anthropic API Key** from https://console.anthropic.com/
+2. **Access to a model** through a signed-in subscription client on macOS or an [OpenRouter API key](https://openrouter.ai/settings/keys).
 
 ### Step 1: Google Cloud Setup
 
@@ -89,12 +97,33 @@ google-docs-claude-editor/
 5. Note the **Extension ID** shown under the extension name
 6. Go back to Google Cloud Console and add this ID to your OAuth credentials
 
-### Step 4: Configure API Key
+### Step 4: Choose how to pay for model requests
 
-1. Click the extension icon or open the sidebar on any Google Doc
-2. You'll be prompted to enter your Anthropic API key
-3. Go to **Settings** (gear icon) and enter your API key
-4. The key is stored securely in Chrome's sync storage
+**Subscription only** is the default, including when upgrading with a saved OpenRouter key. The companion runs on macOS with Python 3 and Apple's Command Line Tools. The installer compiles a small PDFKit text reader with `swiftc`. Install and sign in to the official clients you want to use.
+
+| Model | Client | Sign-in |
+| --- | --- | --- |
+| GPT | Codex (`codex`) | ChatGPT |
+| Claude | Claude Code (`claude`) | Claude subscription |
+| Gemini | Antigravity (`agy`) | Google account |
+
+The companion finds clients in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` or `/bin`. Run the following from the repository root with your unpacked extension ID. For Chrome, replace `brave` with `chrome`.
+
+```sh
+/usr/bin/python3 -B companion/install.py YOUR_EXTENSION_ID --browser brave
+```
+
+Reload the extension and click **Settings → Check connections**. The check reports sign-ins and available Gemini models without reading a Doc. Re-run the installer after updating the companion. It copies the host to `~/Library/Application Support/Docs Editor/<extension ID>` and registers it for that ID only. [Brave on macOS](https://github.com/brave/brave-core/blob/master/app/brave_main_delegate.cc) and Chrome both read registrations from `~/Library/Application Support/Google/Chrome/NativeMessagingHosts`. The browser starts a process per request. No server listens on a port.
+
+Use **Billing** in the sidebar for an immediate change on this machine. In Settings, click **Save Settings**. The model and any configured OpenRouter key use browser sync storage. The billing choice and seat confirmation stay local.
+
+- **Subscription only** stops on a reported limit, missing login or unavailable model. No document request goes to OpenRouter.
+- **Subscription preferred** asks before sending one request and its document context to OpenRouter after a reported limit. Canceling or waiting 25 seconds stops the request. Background style learning never triggers a paid retry.
+- **OpenRouter (paid)** sends every model request to OpenRouter, including style learning. The companion is optional in this mode unless you want to attach PDF or Word files. Both paid options require a key in Settings to use OpenRouter.
+
+**Provider charges** can still apply if the provider allows automatic extra usage. Disable paid overages in ChatGPT and Claude if you want a hard spending limit. The companion disables Google AI credit overages for its Gemini requests. For [Claude Fable on Team](https://support.claude.com/en/articles/15424964-claude-fable-models-on-your-plan), confirm a Premium seat in Settings before using Fable. A Standard seat uses paid credits from the first request. Leave the box unchecked and use Opus or Sonnet if unsure. Clear it if your seat changes.
+
+**Privacy** — The companion sends the editing brief and conversation (which can include document text, comments and writing samples) to the selected client over standard input. The client contacts its provider using its own sign-in. Its history and data retention settings apply. The extension never needs your subscription tokens.
 
 ### Step 5: Authorize Google Access
 
@@ -105,41 +134,99 @@ google-docs-claude-editor/
 
 ## Usage
 
-### Getting Suggestions
+### Attaching files and Google Docs
+
+Click the paperclip beside the document title or drop files into the sidebar. Add a note to any file if you want to explain how to use it. Click **Preview** to check the extracted text, then **Save**. The paperclip shows how many files are enabled. Reopen it to uncheck, refresh or remove files and save your changes.
+
+For example, attach the application guidelines and a successful proposal. Ask “Which requirements does this draft miss? Compare its level of detail to the example.” The model infers the purpose of each attachment from the request, the material and any notes.
+
+- **Files** — UTF-8 text and Markdown open directly. PDF, DOCX and DOC use the updated Mac companion in step 4. Files can be up to 5 MB each. Checked files can total up to 100,000 characters. Uncheck files or use excerpts for smaller model context windows.
+- **Google Docs** — Paste a link and click **Add Doc**. The Google account connected to the extension must be able to read it. A link with `?tab=` imports that tab. A link without a tab imports the body text of all tabs, including nested tabs. Use **Refresh** and **Save** to update this local copy.
+- **Text only** — Images, layout and scans are not included. Use OCR on scanned documents first. Check the preview for columns, tables and PDFs with a mix of text and scans.
+- **Scope** — Saved text is local to this browser profile and shared across tabs of the current Doc. Checked filenames, notes and text go to the selected model with every chat, edit, review and comment reply, including any paid retry you approve. Importing a file makes no model request. Attachments do not go into global writing samples or style learning. Removing one stops future inclusion. Previous answers may still mention it in chat history or posted comments.
+
+### Choosing how much help to get
+
+Set **Writing mode** in the sidebar or Settings. The choice applies to all Docs. Existing chat history survives a mode change. **Review in Doc** posts margin comments in all modes, and replies post when you request them.
+
+- **Coach** (default) discusses your draft and offers example wording on request. Copy a passage in Docs, click **T**, optionally add a direction, then click **Alternatives** to send it for three versions. Compare them with **Your original**. Use **Discuss** or **Another version** to prepare a follow-up you can edit before sending.
+- **Sketch** starts with your goal. Click **Sketch**, explain what the passage should accomplish, and send. Ask for **Build outline** and then **Show example** only if helpful. Each step makes a separate model request. You can continue an earlier sketch from its card in chat.
+- **Critic** asks the model for questions and feedback only. The plugin disables writing tools and draft changes. Model wording is guided by instructions, so a response can still contain an example.
+- **Editor** enables Get Edits and actionable rewrite previews. Only this mode can apply edits, including previously saved previews.
+
+Use **Pin** to keep an alternative or reply in the **Scratchpad** across all tabs of this Doc. Pins stay in this browser profile until you remove them, including after clearing chat. The scratchpad is never automatically sent to a model. The original exchange may still be in chat history. **Discuss** puts the text into the composer for your next message.
+
+### Getting Suggestions (Editor mode)
 
 1. Open a Google Doc
 2. Open the extension sidebar
 3. Click **Get Edits**
-4. Wait for Claude to analyze the document
+4. Wait for the model to analyze the document
 5. Suggestions appear in the sidebar and are highlighted in the document
 
 ### Getting a Human-Like Review
 
 1. Pick a **Reviewer** persona in the sidebar (e.g. Tough editor, Target reader)
 2. Optionally add feedback instructions ("focus on the argument in section 2")
-3. Click **Get Review**
-4. Claude reads the whole document and returns an overall assessment (summary, what's working, biggest opportunities) in the sidebar
+3. Click **Review in Doc**
+4. The model reads the whole document and returns an overall assessment (summary, what's working, biggest opportunities) in the sidebar
 5. Margin comments (praise, questions, confusion, suggestions, pushback) are added as Google Docs comments anchored to the relevant passages — click a quote in the sidebar to jump to it
+
+### Comparing independent reviews
+
+Choose the reviewer persona and any feedback instructions, then click **Multi-model review…**. Choose two or three different models and select one of them to compare the reviews. Select **None** in the third slot to run two. **Run review** sends the same active tab, enabled attachments, feedback instructions and writing preferences separately to each selected model. Check the model list and billing summary before starting.
+
+The comparison model gets the completed reviews in a separate request. Those reviews can contain quotes and details from the draft. The comparison request excludes the original draft, attachments and chat history. Two reviewers use up to three model calls. Three reviewers use up to four. Subscription preferred asks separately for each paid retry. No panel action posts comments or changes your Doc.
+
+Use the reviewer numbers under each observation to check the individual reports. If fewer than two respond, the chosen comparison model fails, or the comparison cannot be read, the completed reviews are still available. **View comparison** reopens the report until you leave this Docs tab, close the sidebar or replace it with another report. The report is kept in memory.
+
+### Continuing a chat
+
+Ask a follow-up in **Chat** or reopen the sidebar to pick up where you left off.
+Each Docs tab has a separate conversation. The last 20 completed exchanges,
+including selected passages and proposed rewrites, are saved locally in this Chrome profile and sent
+with your next question. The extension fetches the active draft again for each turn.
+The trash button clears only the current Docs tab's chat.
+
+### Rewriting a passage in chat (Editor mode)
+
+Ask for a rewrite in **Chat**, for example “Shorten the opening paragraph by a third.” To pick the exact passage, copy it in Docs and click the **T** button by the message box. **Rewrite** fills in a starting prompt you can change before sending.
+
+Compare the original and the revision in the preview. Click **Refine** under any available version to give it another instruction, or ask a follow-up directly. **Copy** copies just the proposed wording. **Apply** checks the live tab and passage, then submits the displayed text as a Google Docs suggestion. Accept or reject it in Docs. Previewing, refining and copying do not change the Doc.
+
+If Google explicitly declines native suggestions, **Replace directly…** offers a separate confirmation showing the exact text change. Confirming changes the shared document immediately. If the result of a write is uncertain, inspect the Doc before requesting a new rewrite.
+
+Ask for one passage per turn. For a missing or repeated phrase, include enough surrounding text to identify it uniquely. If the passage moves, changes, or contains pending suggestions, ask for a fresh rewrite after checking the draft.
 
 ### Replying to Comment Threads
 
-When you reply to a comment Claude left in the doc, it can answer you back in the
-same margin thread.
+1. After someone replies to your comment or an AI comment, click **Check** under
+   **Comment replies** in the sidebar. Checking reads the doc's threads without calling the model.
+2. Find the opening comment and latest response. Click **Post AI reply** to generate
+   and immediately post an AI-labeled response in that thread under your Google account.
+3. Click **Check** again after the next human reply to continue the conversation.
 
-1. Reply to one of Claude's comments in the Google Doc as you would to any collaborator
-2. In the sidebar's **Comment replies** section, click **Check**
-3. Threads waiting on an answer are listed with the passage and your reply
-4. Click **Reply** on a thread (or **Reply to all**) — Claude drafts an answer and posts it into the thread
+The model gets the thread, the quoted passage when available, and document context
+from the active Docs tab. Sidebar chat history stays separate. For multi-tab docs,
+open the tab containing the passage before posting.
 
-Claude sees the whole document plus the full back-and-forth of that thread, with the
-commented passage marked in place, so it answers what you actually said rather than
-restating its original comment. It only continues threads it is already part of —
-comment conversations between humans are left alone — and it won't reply twice in a
-row, so there's no loop.
+**Reply to all AI threads** skips comments you started manually, even after an AI
+reply. Those threads always require an individual click. Resolved threads and
+threads with an AI answer as the latest post are skipped. If a thread changes
+while a reply is being generated, check again to review the latest response.
 
 ### Choosing a Model
 
-Use the **Model** dropdown in the sidebar (or the Claude Model section in Settings) to switch between Opus 4.8 (most capable), Sonnet 5 (balanced), and Haiku 4.5 (fastest/cheapest). The choice applies to edits, reviews, and chat.
+Use **Model** in the sidebar to switch immediately, or choose a model in Settings and click **Save Settings**. The choice applies to edits, single reviews, comment replies, and chat. The multi-model dialog has its own choices.
+
+- Choose a version such as **Claude Opus 5.6** to keep using that model. Refreshing the list preserves your selection.
+- Choose **Claude Opus Latest** or another **Latest** entry to let [OpenRouter follow new versions](https://openrouter.ai/docs/guides/features/latest-resolution) in that family. Settings shows the current catalog target. Account restrictions can affect which version serves a request, and prices can change.
+- Subscription clients request the version shown for **Latest** in the cached catalog. A model listed on OpenRouter may be unavailable on your plan. **Check connections** filters the subscription menu to Gemini versions listed by Antigravity for six hours. The client checks availability again before sending text.
+- In paid mode, choose **Custom OpenRouter model…** in Settings to search the wider text chat catalog or paste an ID from [OpenRouter](https://openrouter.ai/models).
+
+Opening the sidebar or Settings checks for a new catalog if the last update was at least six hours ago. Both check again while open. Click **Refresh models** in Settings to check immediately. The lookup sends no API key or document text. If OpenRouter is unavailable, the menus use the last saved catalog or the built-in choices.
+
+Comments are signed with the model family that wrote them (e.g. "🤖 Claude (AI)", "🤖 GPT (AI)"), so collaborators can tell which AI left each one.
 
 ### Working with Suggestions
 
@@ -155,10 +242,10 @@ Programmatic accept/reject uses Docs API endpoints that are currently in Google'
 
 1. Select text in your Google Doc
 2. Press **Cmd+C** (Mac) or **Ctrl+C** (Windows) to copy
-3. Click **Get Selection** in the sidebar
+3. Click the **T** button in the sidebar
 4. Type your question about the selected text
 
-Claude always receives the whole document alongside your question, with the selected
+The selected model receives the whole document alongside your question, with the selected
 passage marked in place and its position (paragraph number, position in the document)
 called out — so a question about one line is answered in the context of everything
 around it, not as standalone text. Very long documents send a large excerpt centered
@@ -172,7 +259,7 @@ on the selection instead of the full text.
 
 ### Multi-Tab Documents
 
-The extension detects which tab you're viewing in a Google Doc (via the `?tab=t.X` URL parameter) and analyzes only that tab's content. Switching tabs in the document will update the extension's context.
+The extension follows the active tab ID, including nested tabs. An explicit tab that cannot be found stops the action. The first tab is used only when the URL has no tab ID. Edits need a unique, contiguous match in the current tab. Ambiguous passages stay out of the document. Revision checks stop stale writes when another edit changes the document.
 
 ## Troubleshooting
 
@@ -190,12 +277,26 @@ The extension detects which tab you're viewing in a Google Doc (via the `?tab=t.
 - Make sure to **copy** (Cmd+C) the text before clicking Get Selection
 - Google Docs uses canvas rendering - clipboard is the only reliable method
 
-### API errors
-- Verify your Anthropic API key is correct in Settings
+### Subscription errors
+- Check **Settings → Check connections** and verify the client works from Terminal with the matching subscription.
+- For a missing companion, compare the ID in the browser with the ID used in step 4. Reinstall the host after changing the extension path or updating the companion.
+- For an unavailable model, pick another version. Missing logins, unavailable models and other client errors do not prompt for a paid retry.
+
+### OpenRouter errors
+- Verify your OpenRouter API key (and that the account has credits) is correct in Settings
 - Check you have sufficient API credits
 - Look at the service worker console for detailed errors
 
 ## Development
+
+### Tests
+
+Run these from the repository root with Node.js 24 and Python 3. The test suites use simulated model responses.
+
+```sh
+node --test tests/*.mjs
+/usr/bin/python3 -B -m unittest discover -s tests -p 'test_*.py'
+```
 
 ### Making Changes
 
@@ -227,7 +328,7 @@ The extension detects which tab you're viewing in a Google Doc (via the `?tab=t.
 
 - **Canvas Rendering**: Google Docs renders text on canvas, making DOM-based selection impossible. Use clipboard instead.
 - **Real-time Sync**: Changes made to the document while suggestions are pending may cause position mismatches.
-- **Rate Limits**: Both Google and Anthropic APIs have rate limits. Large documents may hit these.
+- **Rate Limits**: Both Google and OpenRouter APIs have rate limits. Large documents may hit these.
 
 ## License
 

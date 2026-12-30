@@ -83,9 +83,9 @@ class PopupController {
       this.docTitle.textContent = tab.title.replace(' - Google Docs', '');
       this.docStatus.textContent = 'Document detected';
 
-      // Check if API key is configured
-      const { anthropicApiKey } = await chrome.storage.sync.get('anthropicApiKey');
-      if (!anthropicApiKey) {
+      const { billingMode } = await chrome.storage.local.get('billingMode');
+      const { openrouterApiKey } = await chrome.storage.sync.get('openrouterApiKey');
+      if (billingMode === 'openrouter' && !openrouterApiKey) {
         this.showView('apiKey');
         return;
       }

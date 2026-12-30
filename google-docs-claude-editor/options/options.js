@@ -1,5 +1,10 @@
 // Options Page Controller
 
+import { writingMode } from '../lib/writing.js';
+import { resolveModel } from '../lib/claude-api.js';
+import { ModelPicker } from '../lib/model-picker.js';
+import { callCompanion, geminiModels } from '../lib/billing.js';
+
 class OptionsController {
   constructor() {
     this.init();
@@ -8,6 +13,7 @@ class OptionsController {
   async init() {
     this.bindElements();
     this.bindEvents();
+    await this.modelPicker.ready;
     await this.loadSettings();
     await this.checkAuthStatus();
     await this.loadSamples();
@@ -15,7 +21,15 @@ class OptionsController {
   }
 
   bindElements() {
+    document.getElementById('version').textContent = 'v' + chrome.runtime.getManifest().version;
     this.apiKeyInput = document.getElementById('api-key-input');
+    this.checkCompanionBtn = document.getElementById('check-companion');
+    this.companionStatus = document.getElementById('companion-status');
+    this.modelPicker = new ModelPicker(document.getElementById('model-select'), {
+      customInput: document.getElementById('custom-model-input'),
+      refreshButton: document.getElementById('refresh-models'),
+      status: document.getElementById('catalog-status')
+    });
     this.toggleVisibilityBtn = document.getElementById('toggle-visibility');
     this.saveBtn = document.getElementById('save-btn');
     this.statusMessage = document.getElementById('status-message');
@@ -23,6 +37,12 @@ class OptionsController {
     this.googleDisconnectBtn = document.getElementById('google-disconnect-btn');
     this.authIndicator = document.getElementById('auth-indicator');
     this.authText = document.getElementById('auth-text');
+    this.mode = document.getElementById('writing-mode');
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'sync' && changes.writingMode && this.mode.value === this.savedMode) {
+        this.mode.value = this.savedMode = writingMode(changes.writingMode.newValue);
+      }
+    });
     this.editingStyleRadios = document.querySelectorAll('input[name="editing-style"]');
     this.focusCheckboxes = document.querySelectorAll('input[name="focus"]');
 
@@ -42,6 +62,7 @@ class OptionsController {
   }
 
   bindEvents() {
+    this.checkCompanionBtn.addEventListener('click', () => this.checkCompanion());
     this.toggleVisibilityBtn.addEventListener('click', () => this.toggleApiKeyVisibility());
     this.saveBtn.addEventListener('click', () => this.saveSettings());
     this.googleAuthBtn.addEventListener('click', () => this.authenticateGoogle());
@@ -57,6 +78,29 @@ class OptionsController {
     this.resetStyleBtn.addEventListener('click', () => this.resetStyleData());
   }
 
+  async checkCompanion() {
+    this.checkCompanionBtn.disabled = true;
+    this.companionStatus.textContent = 'Checking local sign-ins…';
+    try {
+      const { providers } = await callCompanion({ type: 'status' });
+      const gemini = providers.google.ready ? geminiModels(providers.google.account) : [];
+      await chrome.storage.local.set({
+        geminiAvailability: { updated: Date.now(), models: gemini }
+      }).catch(() => {});
+      const labels = { openai: 'Codex', anthropic: 'Claude Code', google: 'Antigravity' };
+      this.companionStatus.textContent = Object.entries(labels).map(([id, name]) => {
+        const { ready, error, account } = providers[id];
+        if (!ready) return `${name} · ${error}`;
+        const detail = id === 'google' ? gemini.join(', ') : account;
+        return `${name} · Connected (${detail})`;
+      }).join('\n');
+    } catch {
+      this.companionStatus.textContent = 'Companion unavailable. Follow the macOS installation steps in the README. Extension ID is ' + chrome.runtime.id;
+    } finally {
+      this.checkCompanionBtn.disabled = false;
+    }
+  }
+
   toggleApiKeyVisibility() {
     const isPassword = this.apiKeyInput.type === 'password';
     this.apiKeyInput.type = isPassword ? 'text' : 'password';
@@ -66,21 +110,20 @@ class OptionsController {
   async loadSettings() {
     try {
       const settings = await chrome.storage.sync.get([
-        'anthropicApiKey',
+        'openrouterApiKey',
         'claudeModel',
+        'writingMode',
         'editingStyle',
         'focusAreas'
       ]);
 
       // API Key
-      if (settings.anthropicApiKey) {
-        this.apiKeyInput.value = settings.anthropicApiKey;
+      if (settings.openrouterApiKey) {
+        this.apiKeyInput.value = settings.openrouterApiKey;
       }
 
-      // Claude Model
-      const model = settings.claudeModel || 'claude-opus-4-8';
-      const modelRadio = document.querySelector(`input[name="claude-model"][value="${model}"]`);
-      if (modelRadio) modelRadio.checked = true;
+      this.modelPicker.value = settings.claudeModel;
+      this.mode.value = this.savedMode = writingMode(settings.writingMode);
 
       // Editing Style
       const style = settings.editingStyle || 'balanced';
@@ -103,13 +146,21 @@ class OptionsController {
       const apiKey = this.apiKeyInput.value.trim();
 
       // Validate API key format
-      if (apiKey && !apiKey.startsWith('sk-ant-')) {
-        this.showStatus('Invalid API key format. Should start with sk-ant-', 'error');
+      const mode = this.modelPicker.billing.value;
+      if (mode !== 'subscription' && !apiKey) {
+        this.showStatus('Enter an OpenRouter key for this billing mode.', 'error');
+        return;
+      }
+      if (mode !== 'subscription' && !apiKey.startsWith('sk-or-')) {
+        this.showStatus('Invalid API key format. Should start with sk-or-', 'error');
         return;
       }
 
-      // Get selected model
-      const claudeModel = document.querySelector('input[name="claude-model"]:checked')?.value || 'claude-opus-4-8';
+      const claudeModel = this.modelPicker.value;
+      if (resolveModel(claudeModel) !== claudeModel) {
+        this.showStatus('Custom model should be an OpenRouter ID like vendor/model-name', 'error');
+        return;
+      }
 
       // Get editing style
       const editingStyle = document.querySelector('input[name="editing-style"]:checked')?.value || 'balanced';
@@ -126,11 +177,15 @@ class OptionsController {
 
       // Save to storage
       await chrome.storage.sync.set({
-        anthropicApiKey: apiKey,
+        ...(mode !== 'subscription' && { openrouterApiKey: apiKey }),
         claudeModel,
+        writingMode: this.mode.value,
         editingStyle,
         focusAreas
       });
+      await chrome.storage.local.set({ billingMode: mode, fableIncluded: this.modelPicker.fable.checked });
+      this.savedMode = this.mode.value;
+      this.modelPicker.billingEdited = false;
 
       this.showStatus('Settings saved successfully!', 'success');
     } catch (error) {

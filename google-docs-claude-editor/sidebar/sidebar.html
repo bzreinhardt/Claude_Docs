@@ -28,16 +28,29 @@
       </div>
 
       <!-- Main view when on Google Docs -->
-      <div id="main-view" class="view hidden">
+      <div id="main-view" class="view hidden" data-mode="coach">
         <div id="doc-info">
           <p class="doc-title"></p>
+          <button type="button" id="attachments-btn" aria-haspopup="dialog" disabled>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="m21 11-9 9a6.4 6.4 0 0 1-9-9l9-9a4.25 4.25 0 1 1 6 6l-9 9a2.12 2.12 0 1 1-3-3l8-8"/>
+            </svg>
+            <span>Attach</span>
+          </button>
         </div>
 
         <!-- Suggestions Section -->
         <div class="panel suggestions-panel">
           <div class="panel-header" id="suggestions-header">
-            <h2>Suggestions <span id="suggestion-count"></span></h2>
-            <button id="toggle-suggestions-btn" class="icon-btn" title="Toggle suggestions">
+            <h2>Review <span id="suggestion-count"></span></h2>
+            <label class="writing-label">Writing mode
+              <select id="writing-mode" title="Change writing mode for all documents">
+              <option value="coach">Coach</option>
+              <option value="critic">Critic</option>
+              <option value="editor">Editor</option>
+              </select>
+            </label>
+            <button id="toggle-suggestions-btn" class="icon-btn" title="Toggle review panel">
               <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="6 9 12 15 18 9"></polyline>
               </svg>
@@ -61,30 +74,51 @@
                   <textarea id="instructions-input" placeholder="e.g. &quot;Focus on making the tone more professional&quot; or &quot;Check for consistency in technical terminology&quot;" rows="3"></textarea>
                 </div>
               </div>
+              <div class="feedback-controls billing-controls">
+                <label for="billing-select" class="control-label">Billing</label>
+                <select id="billing-select">
+                  <option value="subscription">Subscription only</option>
+                  <option value="preferred">Subscription preferred</option>
+                  <option value="openrouter">OpenRouter (paid)</option>
+                </select>
+              </div>
               <div class="feedback-controls">
                 <label class="control-field">
                   <span class="control-label">Model</span>
-                  <select id="model-select" title="Which Claude model to use"></select>
+                  <select id="model-select" title="Choose a version or use Latest to follow new releases"></select>
                 </label>
                 <label class="control-field">
                   <span class="control-label">Reviewer</span>
                   <select id="persona-select" title="Reviewer persona for reviews"></select>
                 </label>
               </div>
+              <div id="model-route" role="status"></div>
               <div class="action-buttons">
                 <button id="get-suggestions-btn" class="primary-btn">
                   Get Edits
                 </button>
-                <button id="get-review-btn" class="primary-btn review-btn">
-                  Get Review
+                <button id="get-review-btn" class="primary-btn review-btn" title="Post margin comments in this Doc">
+                  Review in Doc
                 </button>
               </div>
+              <button id="multi-review" class="primary-btn">Multi-model review…</button>
+              <button id="reopen-report" class="tool-link hidden">View comparison</button>
               <div id="progress-section" class="hidden">
                 <div class="progress-bar">
                   <div class="progress-fill"></div>
                 </div>
                 <p class="progress-text">Analyzing document...</p>
               </div>
+            </div>
+
+            <div id="comment-replies-section" class="comment-replies-section">
+              <div class="comment-replies-header">
+                <h3>Comment replies <span id="comment-replies-count" class="replies-badge hidden"></span></h3>
+                <button id="check-replies-btn" class="small-btn secondary">Check</button>
+              </div>
+              <p id="comment-replies-status" class="comment-replies-status" role="status">Check for replies to your comments and AI comments. Choose which threads the AI answers in the doc.</p>
+              <div id="comment-threads"></div>
+              <button id="reply-all-btn" class="small-btn hidden">Reply to all AI threads</button>
             </div>
 
             <div id="suggestions-section" class="hidden">
@@ -125,16 +159,6 @@
               <div id="review-comments"></div>
             </div>
 
-            <!-- Replies to Claude's comments in the doc -->
-            <div id="comment-replies-section" class="comment-replies-section">
-              <div class="comment-replies-header">
-                <h3>Comment replies <span id="comment-replies-count" class="replies-badge hidden"></span></h3>
-                <button id="check-replies-btn" class="small-btn secondary">Check</button>
-              </div>
-              <p id="comment-replies-status" class="comment-replies-status">Replied to a comment Claude left in the doc? Check for threads waiting on an answer.</p>
-              <div id="comment-threads"></div>
-              <button id="reply-all-btn" class="small-btn hidden">Reply to all</button>
-            </div>
           </div>
         </div>
 
@@ -147,7 +171,8 @@
         <div class="panel chat-panel">
           <div class="panel-header">
             <h2>Chat</h2>
-            <button id="clear-chat-btn" class="icon-btn" title="Clear chat">
+            <button id="pins-toggle" class="tool-link" aria-pressed="false">Scratchpad</button>
+            <button id="clear-chat-btn" class="icon-btn" title="Clear saved chat for this Docs tab" aria-label="Clear saved chat for this Docs tab">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polyline points="3 6 5 6 21 6"></polyline>
                 <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
@@ -155,16 +180,25 @@
             </button>
           </div>
 
+          <div id="pins" class="hidden">
+            <p>Saved on this device for this Doc. Pins stay here when you clear chat. Use Discuss to include one in a message.</p>
+            <div id="pins-list"></div>
+          </div>
           <div id="chat-messages" class="chat-messages">
             <div class="chat-welcome">
-              <p>Ask questions about your document or discuss suggestions with Claude.</p>
-              <p class="chat-welcome-hint">Copy text to ask about a selection, or just type to ask about the whole document.</p>
+              <p class="welcome-mode"></p>
+              <p class="chat-welcome-hint">The last 20 exchanges are saved locally for this tab.</p>
             </div>
           </div>
 
+          <p id="chat-status" role="status"></p>
           <div class="chat-input-area">
+            <div class="compose-tools">
+              <button id="sketch-btn" aria-pressed="false" class="tool-link" title="Begin with an approach. Ask for an outline or example when ready.">Sketch</button>
+              <span id="compose-hint"></span>
+            </div>
             <div class="chat-input-row">
-              <button id="get-selection-btn" class="selection-btn" title="Ask about selected text">
+              <button id="get-selection-btn" class="selection-btn" title="Copy a passage in Docs, then click to use it in chat" aria-label="Use copied passage">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M4 7V4h16v3"></path>
                   <path d="M9 20h6"></path>
@@ -181,6 +215,8 @@
             <div id="selection-preview" class="selection-preview hidden">
               <span class="selection-label">Selected:</span>
               <span id="selection-text" class="selection-text"></span>
+              <button id="alternatives" class="small-btn" title="Send the passage and any message for three alternatives">Alternatives</button>
+              <button id="rewrite-selection" class="small-btn secondary">Rewrite</button>
               <button id="clear-selection-btn" class="clear-selection-btn" title="Clear selection">&times;</button>
             </div>
           </div>
@@ -190,7 +226,7 @@
       <!-- Error view -->
       <div id="error-view" class="view hidden">
         <p class="error-message"></p>
-        <button id="retry-btn" class="primary-btn">Retry</button>
+        <button id="retry-btn" class="primary-btn">Return to sidebar</button>
       </div>
 
       <!-- Auth required view -->
@@ -198,15 +234,105 @@
         <p class="message">Please sign in with Google to continue</p>
         <button id="auth-btn" class="primary-btn">Sign in with Google</button>
       </div>
-
-      <!-- API key required view -->
-      <div id="apikey-view" class="view hidden">
-        <p class="message">Please configure your Anthropic API key</p>
-        <button id="open-options-btn" class="primary-btn">Open Settings</button>
-      </div>
     </main>
   </div>
 
+  <template id="rewrite-card">
+    <article class="rewrite-card">
+      <h3>Original</h3>
+      <div class="rewrite-before"></div>
+      <h3>Revision</h3>
+      <div class="rewrite-after"></div>
+      <p class="rewrite-status" role="status"></p>
+      <div class="rewrite-actions">
+        <button class="small-btn secondary copy-rewrite">Copy</button>
+        <button class="small-btn secondary refine-rewrite">Refine</button>
+        <button class="small-btn primary apply-rewrite">Apply</button>
+      </div>
+    </article>
+  </template>
+  <dialog id="direct-rewrite" aria-labelledby="direct-title">
+    <form method="dialog">
+      <h3 id="direct-title">Replace text directly?</h3>
+      <p>This changes the draft immediately, without a Google Docs suggestion. Anyone with access can see the change.</p>
+      <h4>Original</h4>
+      <div class="rewrite-before"></div>
+      <h4>Replace with</h4>
+      <div class="rewrite-after"></div>
+      <div class="rewrite-actions">
+        <button class="small-btn secondary" value="cancel" autofocus>Cancel</button>
+        <button class="small-btn primary" value="replace">Replace text</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="attachments" aria-labelledby="attachments-title">
+    <div class="attachment-body">
+      <h2 id="attachments-title">Attachments</h2>
+      <p class="attachment-hint">Saved locally for all tabs of this Doc. Checked files send their names, notes and text with chat, edits, reviews and comment replies.</p>
+      <button type="button" id="choose-files">
+        <strong>Choose files or drop them here</strong>
+        <span>PDF, Word, Markdown or text · 5 MB each</span>
+      </button>
+      <input id="attachment-input" type="file" accept=".pdf,.doc,.docx,.txt,.md,.markdown" multiple hidden>
+      <form id="attach-doc">
+        <input id="attachment-link" type="url" placeholder="Paste a Google Docs link" aria-label="Google Docs link" required>
+        <button class="small-btn secondary" type="submit">Add Doc</button>
+      </form>
+      <p id="attachment-status" role="status"></p>
+      <div id="attachment-list"></div>
+    </div>
+    <footer>
+      <div id="attachment-total"></div>
+      <button class="small-btn secondary" id="attachments-cancel">Cancel</button>
+      <button class="small-btn primary" id="attachments-save">Save</button>
+    </footer>
+  </dialog>
+  <template id="attachment-item">
+    <article>
+      <div class="attachment-row">
+        <label><input type="checkbox"><strong></strong></label>
+        <button type="button" class="refresh-doc">Refresh</button>
+        <button type="button" class="remove-file">Remove</button>
+      </div>
+      <textarea rows="2" maxlength="1000" placeholder="Optional note, e.g. Match the level of detail in this example."></textarea>
+      <details><summary></summary><pre></pre></details>
+    </article>
+  </template>
+  <dialog id="review-setup" class="panel-dialog" aria-labelledby="setup-title">
+    <form>
+      <h2 id="setup-title">Multi-model review</h2>
+      <p id="panel-context"></p>
+      <div id="reviewers">
+        <label>Reviewer 1<select required></select></label>
+        <label>Reviewer 2<select required></select></label>
+        <label>Reviewer 3 · optional<select></select></label>
+      </div>
+      <label>Compare the reviews with<select id="panel-lead" required></select></label>
+      <p id="panel-cost"></p>
+      <p id="panel-error" role="alert"></p>
+      <div class="rewrite-actions">
+        <button type="button" class="small-btn secondary">Cancel</button>
+        <button type="submit" class="small-btn">Run review</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="review-report" class="panel-dialog" aria-labelledby="report-title">
+    <form method="dialog" class="review-header-row">
+      <h2 id="report-title">Multi-model review</h2>
+      <button class="small-btn secondary">Close</button>
+    </form>
+    <div id="report-body"></div>
+  </dialog>
+  <dialog id="paid-retry">
+    <form method="dialog">
+      <h3>Subscription limit reached</h3>
+      <p id="paid-retry-detail"></p>
+      <div class="action-buttons">
+        <button class="small-btn secondary" value="cancel" autofocus>Cancel</button>
+        <button class="small-btn primary" value="approve">Use OpenRouter once</button>
+      </div>
+    </form>
+  </dialog>
   <script src="sidebar.js" type="module"></script>
 </body>
 </html>

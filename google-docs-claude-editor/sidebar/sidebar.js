@@ -1,9 +1,17 @@
 // Sidebar UI Controller
-
-import { AVAILABLE_MODELS, DEFAULT_MODEL, REVIEWER_PERSONAS } from '../lib/claude-api.js';
+import { conversationKey } from '../lib/chat-manager.js';
+import { REVIEWER_PERSONAS } from '../lib/claude-api.js';
+import { ModelPicker } from '../lib/model-picker.js';
+import { confirmReplacement, rewriteCard } from './rewrites.js';
+import { writingMode } from '../lib/writing.js';
+import { MultiReview } from './multi-review.js';
+import { Coaching } from './coaching.js';
+import { AttachmentPanel } from './attachments.js';
 
 class SidebarController {
   constructor() {
+    this.tabCheck = 0;
+    this.documentVersion = 0;
     this.currentDocId = null;
     this.currentTabId = null;
     this.currentTabName = null;
@@ -16,6 +24,7 @@ class SidebarController {
     this.bindElements();
     this.bindEvents();
     this.setupResizeHandler();
+    await this.modelPicker.ready;
     await this.loadModelSelection();
     await this.checkCurrentTab();
   }
@@ -26,13 +35,13 @@ class SidebarController {
       notDocs: document.getElementById('not-docs-view'),
       main: document.getElementById('main-view'),
       error: document.getElementById('error-view'),
-      auth: document.getElementById('auth-view'),
-      apiKey: document.getElementById('apikey-view')
+      auth: document.getElementById('auth-view')
     };
 
     // Elements
     this.docStatus = document.getElementById('doc-status');
     this.docTitle = document.querySelector('.doc-title');
+    this.attachments = new AttachmentPanel();
     this.getSuggestionsBtn = document.getElementById('get-suggestions-btn');
     this.progressSection = document.getElementById('progress-section');
     this.progressFill = document.querySelector('.progress-fill');
@@ -46,7 +55,6 @@ class SidebarController {
     this.errorMessage = document.querySelector('.error-message');
     this.retryBtn = document.getElementById('retry-btn');
     this.authBtn = document.getElementById('auth-btn');
-    this.openOptionsBtn = document.getElementById('open-options-btn');
     this.settingsBtn = document.getElementById('settings-btn');
 
     // Panel elements
@@ -56,9 +64,15 @@ class SidebarController {
 
     // Chat elements
     this.chatMessages = document.getElementById('chat-messages');
+    this.chatWelcome = this.chatMessages.innerHTML;
+    this.chatStatus = document.getElementById('chat-status');
     this.chatInput = document.getElementById('chat-input');
     this.sendBtn = document.getElementById('send-btn');
     this.clearChatBtn = document.getElementById('clear-chat-btn');
+    this.modePicker = document.getElementById('writing-mode');
+    this.sketchBtn = document.getElementById('sketch-btn');
+    this.alternativesBtn = document.getElementById('alternatives');
+    this.coaching = new Coaching(this);
 
     // Selection elements
     this.getSelectionBtn = document.getElementById('get-selection-btn');
@@ -74,10 +88,12 @@ class SidebarController {
 
     // Model and persona selectors
     this.modelSelect = document.getElementById('model-select');
+    this.modelPicker = new ModelPicker(this.modelSelect);
     this.personaSelect = document.getElementById('persona-select');
 
     // Review elements
     this.getReviewBtn = document.getElementById('get-review-btn');
+    this.multiReview = new MultiReview(this);
     this.reviewSection = document.getElementById('review-section');
     this.reviewPersonaBadge = document.getElementById('review-persona-badge');
     this.reviewSummary = document.getElementById('review-summary');
@@ -93,21 +109,9 @@ class SidebarController {
     this.checkRepliesBtn = document.getElementById('check-replies-btn');
     this.commentRepliesCount = document.getElementById('comment-replies-count');
     this.commentRepliesStatus = document.getElementById('comment-replies-status');
+    this.commentRepliesHint = this.commentRepliesStatus.textContent;
     this.commentThreads = document.getElementById('comment-threads');
     this.replyAllBtn = document.getElementById('reply-all-btn');
-
-    this.populateSelectors();
-  }
-
-  populateSelectors() {
-    // Model options
-    AVAILABLE_MODELS.forEach(model => {
-      const option = document.createElement('option');
-      option.value = model.id;
-      option.textContent = model.label;
-      option.title = model.description;
-      this.modelSelect.appendChild(option);
-    });
 
     // Persona options
     Object.entries(REVIEWER_PERSONAS).forEach(([key, persona]) => {
@@ -119,21 +123,76 @@ class SidebarController {
   }
 
   async loadModelSelection() {
-    const { claudeModel } = await chrome.storage.sync.get('claudeModel');
-    this.modelSelect.value = AVAILABLE_MODELS.some(m => m.id === claudeModel) ? claudeModel : DEFAULT_MODEL;
+    const { claudeModel, writingMode } = await chrome.storage.sync.get(['claudeModel', 'writingMode']);
+    this.setWritingMode(writingMode);
+    this.modelPicker.value = claudeModel;
+  }
+
+  setWritingMode(mode) {
+    this.mode = this.modePicker.value = this.views.main.dataset.mode = writingMode(mode);
+    this.modePicker.title = {
+      coach: 'Examples on request. No edits to the draft.',
+      editor: 'Suggest edits in Docs or apply a preview.',
+      critic: 'Questions and feedback only.'
+    }[this.mode];
+    document.getElementById('direct-rewrite').close('cancel');
+    this.setSketch(false);
+    if (this.refineId) this.clearSelection();
+    if (this.history && !this.sendBtn.disabled) this.renderHistory(this.history);
+  }
+
+  setSketch(on) {
+    this.sketching = on;
+    this.sketchBtn.setAttribute('aria-pressed', String(on));
+    this.sketchBtn.textContent = on ? 'Sketch ×' : 'Sketch';
+    document.getElementById('compose-hint').textContent = on ? 'Start with the approach only'
+      : this.mode === 'critic' ? 'Feedback only' : 'For a passage, copy it and click T';
+    this.chatInput.placeholder = on ? 'What do you want to say?' : 'Ask about this draft…';
+    this.alternativesBtn.hidden = on || !!this.refineId;
+    document.getElementById('rewrite-selection').hidden = on || !!this.refineId;
+  }
+
+  composeAbout(text, instruction) {
+    this.clearSelection();
+    this.setSketch(false);
+    const start = [this.chatInput.value.trim(), instruction].filter(Boolean).join('\n');
+    this.chatInput.value = start + '\n\nReference for discussion:\n' + text;
+    this.chatInput.focus();
+    this.chatInput.setSelectionRange(start.length, start.length);
+    this.chatInput.scrollTop = 0;
+    this.autoResizeInput();
   }
 
   bindEvents() {
     this.getSuggestionsBtn.addEventListener('click', () => this.getSuggestions());
     this.acceptAllBtn.addEventListener('click', () => this.acceptAll());
     this.rejectAllBtn.addEventListener('click', () => this.rejectAll());
-    this.retryBtn.addEventListener('click', () => this.getSuggestions());
+    this.retryBtn.addEventListener('click', () => this.checkCurrentTab());
     this.authBtn.addEventListener('click', () => this.authenticate());
-    this.openOptionsBtn.addEventListener('click', () => this.openOptions());
     this.settingsBtn.addEventListener('click', () => this.openOptions());
 
     // Panel toggle
     this.toggleSuggestionsBtn.addEventListener('click', () => this.toggleSuggestions());
+
+    this.modePicker.onchange = async () => {
+      const mode = this.modePicker.value;
+      try {
+        await chrome.storage.sync.set({ writingMode: mode });
+        if (this.mode !== mode) this.setWritingMode(mode);
+      } catch {
+        this.modePicker.value = this.mode;
+        this.chatStatus.textContent = 'Couldn’t save writing mode.';
+      }
+    };
+    this.sketchBtn.onclick = () => {
+      this.coaching.open(false);
+      if (this.refineId) this.clearSelection();
+      this.setSketch(!this.sketching);
+      this.chatInput.focus();
+    };
+    this.alternativesBtn.onclick = () => {
+      if (this.currentSelection) this.sendMessage({ task: 'alternatives' });
+    };
 
     // Chat events
     this.sendBtn.addEventListener('click', () => this.sendMessage());
@@ -149,6 +208,13 @@ class SidebarController {
     // Selection events
     this.getSelectionBtn.addEventListener('click', () => this.getSelection());
     this.clearSelectionBtn.addEventListener('click', () => this.clearSelection());
+    document.getElementById('rewrite-selection').onclick = () => {
+      if (!this.currentSelection) return;
+      if (!this.chatInput.value.trim()) this.chatInput.value = 'Rewrite this passage for clarity.';
+      this.chatInput.focus();
+      this.chatInput.select();
+      this.autoResizeInput();
+    };
 
     // Instructions events
     this.toggleInstructionsBtn.addEventListener('click', () => this.toggleInstructions());
@@ -159,10 +225,13 @@ class SidebarController {
       chrome.storage.sync.set({ claudeModel: this.modelSelect.value });
     });
 
-    // Keep the model select in sync if it changes from the options page
+    // Another window may have continued or cleared this chat.
     chrome.storage.onChanged.addListener((changes, namespace) => {
-      if (namespace === 'sync' && changes.claudeModel) {
-        this.modelSelect.value = changes.claudeModel.newValue || DEFAULT_MODEL;
+      if (namespace === 'sync' && changes.writingMode) this.setWritingMode(changes.writingMode.newValue);
+      if (namespace === 'local' && this.currentDocId && !this.sendBtn.disabled) {
+        const key = conversationKey(this.currentDocId, this.currentTabId);
+        const change = changes[`chat:${key}`];
+        if (change) this.renderHistory(change.newValue || []);
       }
     });
 
@@ -172,7 +241,7 @@ class SidebarController {
 
     // Comment replies
     this.checkRepliesBtn.addEventListener('click', () => this.checkCommentReplies());
-    this.replyAllBtn.addEventListener('click', () => this.replyToAllThreads());
+    this.replyAllBtn.addEventListener('click', () => this.postReplies(this.pendingAIThreads()));
 
     // Listen for messages from background and content script
     chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -202,7 +271,7 @@ class SidebarController {
 
       const delta = e.clientY - startY;
       const newHeight = Math.max(60, Math.min(startHeight + delta, window.innerHeight * 0.7));
-      this.suggestionsPanel.style.flex = `0 0 ${newHeight}px`;
+      this.suggestionsPanel.style.flex = `0 1 ${newHeight}px`;
     };
 
     const onMouseUp = () => {
@@ -225,47 +294,72 @@ class SidebarController {
   }
 
   async checkCurrentTab() {
+    const check = ++this.tabCheck;
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-
-      if (!tab?.url || !tab.url.includes('docs.google.com/document')) {
-        this.showView('notDocs');
-        return;
-      }
+      if (check !== this.tabCheck) return;
 
       // Extract document ID from URL
-      const match = tab.url.match(/\/document\/d\/([a-zA-Z0-9-_]+)/);
+      const match = tab?.url?.match(/^https:\/\/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]+)/);
       if (!match) {
+        document.getElementById('paid-retry').close('cancel');
+        document.getElementById('direct-rewrite').close('cancel');
+        this.attachments.setDocument(null);
+        this.multiReview.reset();
+        this.currentDocId = null;
+        this.documentVersion++;
         this.showView('notDocs');
         return;
       }
 
       const newDocId = match[1];
+      this.attachments.setDocument(newDocId);
 
       // Extract tab ID from URL query parameter (e.g., ?tab=t.0)
       const url = new URL(tab.url);
       const newTabId = url.searchParams.get('tab') || null;
 
-      // If document changed, clear chat
-      if (this.currentDocId && this.currentDocId !== newDocId) {
-        await this.clearChat();
+      // Reset only the view. A document's saved chat survives navigation.
+      if (conversationKey(newDocId, newTabId) !== conversationKey(this.currentDocId, this.currentTabId)) {
+        document.getElementById('paid-retry').close('cancel');
+        document.getElementById('direct-rewrite').close('cancel');
+        this.documentVersion++;
+        this.currentDocId = newDocId;
+        this.currentTabId = newTabId;
+        this.currentTabName = null;
+        this.history = [];
+        this.setSketch(false);
+        this.coaching.setDocument(newDocId);
+        this.chatInput.value = '';
+        this.autoResizeInput();
+        this.clearSelection();
+        this.chatMessages.innerHTML = '';
+        this.chatStatus.textContent = 'Loading chat…';
+        this.suggestions = [];
+        this.suggestionCount.textContent = '';
+        this.suggestionsSection.classList.add('hidden');
+        this.suggestionsList.replaceChildren();
+        this.noSuggestions.classList.add('hidden');
+        this.clearReview();
+        this.multiReview.reset();
+        this.resetCommentReplies();
+        this.suggestionsPanel.querySelector('.panel-content').scrollTop = 0;
+        this.instructionsInput.value = '';
+        this.loadChatHistory();
+        this.loadInstructions().catch(error => console.error('Could not load instructions:', error));
       }
-
-      // If tab changed within the same document, update suggestions
-      const tabChanged = this.currentTabId !== newTabId;
-
-      this.currentDocId = newDocId;
-      this.currentTabId = newTabId;
 
       // Try to get tab name from content script
       try {
         const response = await chrome.tabs.sendMessage(tab.id, { type: 'getDocumentInfo' });
+        if (check !== this.tabCheck) return;
         if (response?.tabName) {
           this.currentTabName = response.tabName;
         }
       } catch (e) {
         // Content script might not be ready
       }
+      if (check !== this.tabCheck) return;
 
       // Update display
       let titleText = tab.title.replace(' - Google Docs', '');
@@ -277,19 +371,9 @@ class SidebarController {
       this.docTitle.textContent = titleText;
       this.docStatus.textContent = this.currentTabId ? `Tab: ${this.currentTabId}` : 'Document detected';
 
-      // Check if API key is configured
-      const { anthropicApiKey } = await chrome.storage.sync.get('anthropicApiKey');
-      if (!anthropicApiKey) {
-        this.showView('apiKey');
-        return;
-      }
-
-      this.showView('main');
-
-      // Load chat history and saved instructions
-      await this.loadChatHistory();
-      await this.loadInstructions();
+      if (check === this.tabCheck) this.showView('main');
     } catch (error) {
+      if (check !== this.tabCheck) return;
       console.error('Error checking tab:', error);
       this.showError('Failed to detect document');
     }
@@ -306,23 +390,78 @@ class SidebarController {
     this.suggestionsPanel.classList.toggle('collapsed');
   }
 
+  async requestModel(message) {
+    const version = this.documentVersion;
+    const { attachmentVersion, count } = this.attachments.snapshot(message.docId);
+    const requestId = crypto.randomUUID();
+    const model = this.modelPicker.value;
+    const billingMode = this.modelPicker.billing.value;
+    const dialog = document.getElementById('paid-retry');
+    const stillCurrent = () => version === this.documentVersion &&
+      this.attachments.isCurrent(message.docId, attachmentVersion) &&
+      model === this.modelPicker.value && this.modelPicker.billing.value === 'preferred';
+    // Only the window that started this particular action may authorize it.
+    const panel = message.type === 'multiReview';
+    const approve = (event, sender, respond) => {
+      if (panel && event.type === 'panelProgress' && event.requestId === requestId && version === this.documentVersion) {
+        this.updateProgress(event.progress, event.text);
+        return;
+      }
+      if (event.type !== 'confirmOpenRouter' || event.requestId !== requestId) return;
+      const comparison = panel && event.phase === 'comparison';
+      const allowed = panel
+        ? (comparison ? event.model === message.lead : event.phase === 'review' && message.models.includes(event.model))
+        : event.model === model;
+      if (!stillCurrent() || !allowed || dialog.open || document.hidden) {
+        respond({ approved: false });
+        return;
+      }
+      const action = {
+        multiReview: comparison ? 'comparison of the completed reviews' : 'independent review',
+        getReview: 'review', getSuggestions: 'edit request',
+        replyToCommentThread: 'comment reply', sendChatMessage: 'chat message'
+      }[message.type];
+      const attached = count ? `, including ${count} attachment${count > 1 ? 's' : ''},` : '';
+      const label = panel ? this.multiReview.labels.get(event.model) : this.modelSelect.selectedOptions[0].textContent;
+      const context = comparison ? '' : ' and its document context' + attached;
+      document.getElementById('paid-retry-detail').textContent =
+        `Send this ${action}${context} to ${label} through OpenRouter? This uses paid credits for one request.`;
+      dialog.returnValue = 'cancel';
+      const timer = setTimeout(() => dialog.close('cancel'), 25000);
+      dialog.addEventListener('close', () => {
+        clearTimeout(timer);
+        respond({ approved: dialog.returnValue === 'approve' && stillCurrent() });
+      }, { once: true });
+      dialog.showModal();
+      return true;
+    };
+    if (panel || billingMode === 'preferred') chrome.runtime.onMessage.addListener(approve);
+    try {
+      return await chrome.runtime.sendMessage({ ...message, requestId, model, billingMode, attachmentVersion, writingMode: this.mode });
+    } finally {
+      if (panel || billingMode === 'preferred') chrome.runtime.onMessage.removeListener(approve);
+    }
+  }
+
   async getSuggestions() {
+    const version = this.documentVersion;
     try {
       this.getSuggestionsBtn.disabled = true;
-      this.getReviewBtn.disabled = true;
+      this.multiReview.button.disabled = this.getReviewBtn.disabled = true;
       this.progressSection.classList.remove('hidden');
       this.suggestionsSection.classList.add('hidden');
       this.noSuggestions.classList.add('hidden');
       this.updateProgress(10, 'Authenticating with Google...');
 
       // Request suggestions from background service worker
-      const response = await chrome.runtime.sendMessage({
+      const response = await this.requestModel({
         type: 'getSuggestions',
         docId: this.currentDocId,
         tabId: this.currentTabId,
         instructions: this.instructionsInput.value.trim() || null
       });
 
+      if (version !== this.documentVersion) return;
       if (response.error) {
         if (response.error === 'auth_required') {
           this.showView('auth');
@@ -336,11 +475,12 @@ class SidebarController {
       this.showDocWriteNotice(response.docWrite);
       this.showEditsOverview(response.overview);
     } catch (error) {
+      if (version !== this.documentVersion) return;
       console.error('Error getting suggestions:', error);
       this.showError(error.message);
     } finally {
       this.getSuggestionsBtn.disabled = false;
-      this.getReviewBtn.disabled = false;
+      this.multiReview.button.disabled = this.getReviewBtn.disabled = false;
       this.progressSection.classList.add('hidden');
     }
   }
@@ -353,8 +493,9 @@ class SidebarController {
   // Review methods
 
   async getReview() {
+    const version = this.documentVersion;
     try {
-      this.getReviewBtn.disabled = true;
+      this.multiReview.button.disabled = this.getReviewBtn.disabled = true;
       this.getSuggestionsBtn.disabled = true;
       this.progressSection.classList.remove('hidden');
       this.reviewSection.classList.add('hidden');
@@ -362,7 +503,7 @@ class SidebarController {
 
       const persona = this.personaSelect.value || 'balanced';
 
-      const response = await chrome.runtime.sendMessage({
+      const response = await this.requestModel({
         type: 'getReview',
         docId: this.currentDocId,
         tabId: this.currentTabId,
@@ -370,13 +511,10 @@ class SidebarController {
         instructions: this.instructionsInput.value.trim() || null
       });
 
+      if (version !== this.documentVersion) return;
       if (response.error) {
         if (response.error === 'auth_required') {
           this.showView('auth');
-          return;
-        }
-        if (response.error === 'api_key_required') {
-          this.showView('apiKey');
           return;
         }
         throw new Error(response.error);
@@ -384,10 +522,11 @@ class SidebarController {
 
       this.displayReview(response.review, persona);
     } catch (error) {
+      if (version !== this.documentVersion) return;
       console.error('Error getting review:', error);
       this.showError(error.message);
     } finally {
-      this.getReviewBtn.disabled = false;
+      this.multiReview.button.disabled = this.getReviewBtn.disabled = false;
       this.getSuggestionsBtn.disabled = false;
       this.progressSection.classList.add('hidden');
     }
@@ -423,6 +562,10 @@ class SidebarController {
       this.reviewComments.appendChild(this.createReviewCommentCard(comment));
     });
 
+    const posted = review.comments.filter(c => c.posted).length;
+    this.reviewSection.querySelector('.review-comments-hint').textContent =
+      posted === review.comments.length ? 'Also added as comments in your doc'
+        : posted + ' posted. Check the sidebar for comments that could not be safely placed.';
     this.reviewSection.classList.remove('hidden');
     this.reviewSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -463,60 +606,68 @@ class SidebarController {
     return card;
   }
 
-  /**
-   * Look for comment threads in the doc where someone replied to Claude and
-   * is waiting on an answer.
-   */
-  async checkCommentReplies() {
-    if (!this.currentDocId) return;
-
-    this.checkRepliesBtn.disabled = true;
-    this.checkRepliesBtn.textContent = 'Checking...';
-    this.commentThreads.innerHTML = '';
+  resetCommentReplies() {
+    this.pendingThreads = [];
+    this.commentThreads.replaceChildren();
+    this.setRepliesStatus(this.commentRepliesHint);
+    this.commentRepliesCount.classList.add('hidden');
     this.replyAllBtn.classList.add('hidden');
+    this.checkRepliesBtn.disabled = false;
+    this.checkRepliesBtn.textContent = 'Check';
+  }
+
+  async checkCommentReplies() {
+    if (!this.currentDocId || this.checkRepliesBtn.disabled) return;
+    const version = this.documentVersion;
+    this.resetCommentReplies();
+    this.checkRepliesBtn.disabled = true;
+    this.checkRepliesBtn.textContent = 'Checking…';
 
     try {
       const response = await chrome.runtime.sendMessage({
         type: 'getCommentThreads',
         docId: this.currentDocId
       });
-
+      if (version !== this.documentVersion) return;
       if (response.error) throw new Error(response.error);
 
-      const waiting = (response.threads || []).filter(t => t.needsReply);
-      this.renderCommentThreads(waiting);
+      for (const thread of response.threads) {
+        const card = this.createThreadCard(thread);
+        this.pendingThreads.push({ thread, card });
+        this.commentThreads.appendChild(card);
+      }
+      this.updateReplyControls();
+      this.setRepliesStatus(this.pendingThreads.length
+        ? 'Replies post directly to the doc. Choose your own threads one at a time.'
+        : 'No new replies to your comments or AI comments.');
+      if (this.pendingThreads.length) {
+        this.checkRepliesBtn.closest('.comment-replies-section').scrollIntoView({ block: 'start' });
+      }
     } catch (error) {
-      console.error('Error checking comment replies:', error);
+      if (version !== this.documentVersion) return;
       this.setRepliesStatus(`Couldn't check comments: ${error.message}`, 'error');
-      this.commentRepliesCount.classList.add('hidden');
     } finally {
-      this.checkRepliesBtn.disabled = false;
-      this.checkRepliesBtn.textContent = 'Check';
+      if (version === this.documentVersion) {
+        this.checkRepliesBtn.disabled = false;
+        this.checkRepliesBtn.textContent = 'Check';
+      }
     }
   }
 
-  renderCommentThreads(threads) {
-    this.commentThreads.innerHTML = '';
+  pendingAIThreads() {
+    return this.pendingThreads.filter(({ thread }) => !thread.personal);
+  }
 
-    if (!threads.length) {
-      this.setRepliesStatus('No comment threads are waiting on a reply.', 'ok');
-      this.commentRepliesCount.classList.add('hidden');
-      this.replyAllBtn.classList.add('hidden');
-      return;
-    }
-
-    this.setRepliesStatus(
-      `${threads.length} thread${threads.length === 1 ? '' : 's'} waiting on a reply from Claude.`,
-      'pending'
-    );
-    this.commentRepliesCount.textContent = threads.length;
-    this.commentRepliesCount.classList.remove('hidden');
-
-    threads.forEach(thread => {
-      this.commentThreads.appendChild(this.createThreadCard(thread));
-    });
-
-    this.replyAllBtn.classList.toggle('hidden', threads.length < 2);
+  updateReplyControls() {
+    const count = this.pendingThreads.length;
+    this.commentRepliesCount.textContent = count;
+    this.commentRepliesCount.classList.toggle('hidden', count === 0);
+    const aiCount = this.pendingAIThreads().length;
+    this.replyAllBtn.classList.toggle('hidden', aiCount < 2);
+    this.replyAllBtn.textContent = `Reply to all AI threads (${aiCount})`;
+    this.replyAllBtn.disabled = false;
+    this.checkRepliesBtn.disabled = false;
+    for (const { card } of this.pendingThreads) card.querySelector('.reply-btn').disabled = false;
   }
 
   createThreadCard(thread) {
@@ -524,89 +675,84 @@ class SidebarController {
     card.className = 'comment-thread-card';
     card.dataset.threadId = thread.id;
 
-    const last = thread.lastPost || {};
+    const last = thread.lastPost;
     const quoteHtml = thread.quote
       ? `<div class="comment-thread-quote">"${this.escapeHtml(thread.quote)}"</div>`
       : '';
 
     card.innerHTML = `
       ${quoteHtml}
+      <div class="comment-thread-opening">
+        <strong>${thread.personal ? 'Your comment' : 'AI thread'}</strong>
+        ${this.escapeHtml(thread.posts[0].content)}
+      </div>
       <div class="comment-thread-reply">
-        <span class="comment-thread-author">${this.escapeHtml(last.author || 'Author')}</span>
-        <span class="comment-thread-text">${this.escapeHtml(last.content || '')}</span>
+        <span class="comment-thread-author">${this.escapeHtml(last.author)}</span>
+        <span class="comment-thread-text">${this.escapeHtml(last.content)}</span>
       </div>
       <div class="comment-thread-actions">
-        <button class="small-btn reply-btn">Reply</button>
+        <button class="small-btn reply-btn">Post AI reply</button>
         ${thread.quote ? '<button class="small-btn secondary jump-btn">Show in doc</button>' : ''}
       </div>
-      <div class="comment-thread-result hidden"></div>
+      <div class="comment-thread-result hidden" role="status"></div>
     `;
 
-    card.querySelector('.reply-btn').addEventListener('click', () => this.replyToThread(thread.id, card));
+    card.querySelector('.reply-btn').addEventListener('click', () => this.postReplies([{ thread, card }]));
     card.querySelector('.jump-btn')?.addEventListener('click', () => this.jumpToText(thread.quote));
-
     return card;
   }
 
-  /**
-   * Have Claude draft and post a reply into one thread. The reply goes
-   * straight into the doc, same as the review comments do.
-   */
-  async replyToThread(threadId, card) {
-    const btn = card.querySelector('.reply-btn');
-    const result = card.querySelector('.comment-thread-result');
-
-    btn.disabled = true;
-    btn.textContent = 'Writing...';
-
-    try {
-      const response = await chrome.runtime.sendMessage({
-        type: 'replyToCommentThread',
-        docId: this.currentDocId,
-        threadId,
-        tabId: this.currentTabId,
-        persona: this.personaSelect.value,
-        instructions: this.instructionsInput.value.trim() || null
-      });
-
-      if (response.error) throw new Error(response.error);
-
-      card.classList.add('replied');
-      result.textContent = response.reply;
-      result.classList.remove('hidden');
-      btn.textContent = 'Posted to doc';
-      return true;
-    } catch (error) {
-      console.error('Error replying to thread:', error);
-      result.textContent = `Couldn't reply: ${error.message}`;
-      result.classList.remove('hidden');
-      result.classList.add('error');
-      btn.disabled = false;
-      btn.textContent = 'Retry';
-      return false;
-    }
-  }
-
-  async replyToAllThreads() {
-    const cards = Array.from(this.commentThreads.querySelectorAll('.comment-thread-card:not(.replied)'));
-    if (!cards.length) return;
-
+  async postReplies(entries) {
+    if (!entries.length || this.checkRepliesBtn.disabled) return;
+    const version = this.documentVersion;
+    this.checkRepliesBtn.disabled = true;
     this.replyAllBtn.disabled = true;
-    this.replyAllBtn.textContent = 'Replying...';
+    for (const { card } of this.pendingThreads) card.querySelector('.reply-btn').disabled = true;
 
+    // Serialize writes. If the sidebar switches documents, never send a
+    // remaining thread using the new document's ID or instructions.
     let posted = 0;
-    // Sequential on purpose: each reply is an API write to the user's doc
-    for (const card of cards) {
-      const ok = await this.replyToThread(card.dataset.threadId, card);
-      if (ok) posted++;
-    }
+    for (const { thread, card } of entries) {
+      const btn = card.querySelector('.reply-btn');
+      const result = card.querySelector('.comment-thread-result');
+      btn.textContent = 'Writing…';
+      result.classList.add('hidden');
+      try {
+        const response = await this.requestModel({
+          type: 'replyToCommentThread',
+          docId: this.currentDocId,
+          threadId: thread.id,
+          target: {
+            lastPostId: thread.lastPost.id,
+            modifiedTime: thread.modifiedTime,
+            personal: thread.personal
+          },
+          tabId: this.currentTabId,
+          persona: this.personaSelect.value,
+          instructions: this.instructionsInput.value.trim() || null
+        });
+        if (version !== this.documentVersion) return;
+        if (response.error) throw new Error(response.error);
 
-    this.replyAllBtn.disabled = false;
-    this.replyAllBtn.textContent = 'Reply to all';
-    this.replyAllBtn.classList.add('hidden');
+        card.classList.add('replied');
+        result.textContent = response.reply;
+        result.classList.remove('error');
+        btn.textContent = 'Posted to doc';
+        this.pendingThreads = this.pendingThreads.filter(entry => entry.card !== card);
+        posted++;
+      } catch (error) {
+        if (version !== this.documentVersion) return;
+        result.textContent = `Couldn't reply: ${error.message}`;
+        result.classList.add('error');
+        btn.textContent = 'Retry';
+      }
+      result.classList.remove('hidden');
+    }
+    this.updateReplyControls();
     this.setRepliesStatus(
-      `Posted ${posted} of ${cards.length} replies to the doc.`,
-      posted === cards.length ? 'ok' : 'error'
+      entries.length === 1 && posted === 1 ? 'AI reply posted to the doc.'
+        : `Posted ${posted} of ${entries.length} replies to the doc.`,
+      posted === entries.length ? 'ok' : 'error'
     );
   }
 
@@ -633,6 +779,7 @@ class SidebarController {
 
   displaySuggestions() {
     if (this.suggestions.length === 0) {
+      this.noSuggestions.querySelector('p').textContent = 'No suggestions.';
       this.noSuggestions.classList.remove('hidden');
       return;
     }
@@ -661,7 +808,7 @@ class SidebarController {
       this.suggestionsSection.insertBefore(notice, this.suggestionsSection.firstChild);
     }
 
-    if (!docWrite || this.suggestions.length === 0) {
+    if (!docWrite || (!this.suggestions.length && !docWrite.skipped)) {
       notice.classList.add('hidden');
       return;
     }
@@ -670,6 +817,10 @@ class SidebarController {
     const parts = [];
     let level = 'info';
 
+    if (docWrite.skipped) {
+      level = 'warning';
+      parts.push(docWrite.skipped + ' skipped because the passage was missing, ambiguous or overlapped another edit.');
+    }
     if (docWrite.suggested > 0) {
       parts.push(`${docWrite.suggested} edit${docWrite.suggested === 1 ? '' : 's'} added as suggested edits in the doc.`);
     } else if (docWrite.highlighted > 0) {
@@ -687,13 +838,17 @@ class SidebarController {
       parts.push('Nothing was written to the doc — check the extension service worker console for errors.');
     }
 
+    if (!this.suggestions.length) {
+      this.noSuggestions.querySelector('p').textContent = parts.join(' ');
+      return;
+    }
     notice.textContent = parts.join(' ');
     notice.classList.remove('hidden', 'info', 'warning');
     notice.classList.add(level);
   }
 
   /**
-   * Show Claude's overall assessment above the suggestion list (it's also
+   * Show the overall assessment above the suggestion list (it's also
    * posted as a comment at the top of the doc).
    */
   showEditsOverview(overview) {
@@ -814,10 +969,7 @@ class SidebarController {
       console.error('Error accepting suggestion:', error);
       card.classList.remove('accepted');
       card.classList.add('modified');
-      card.querySelector('.suggestion-actions').innerHTML =
-        `<span class="modified-label">Text was modified</span>
-         <button class="small-btn dismiss-btn secondary">Dismiss</button>`;
-      card.querySelector('.dismiss-btn').addEventListener('click', () => this.dismissSuggestion(index));
+      card.querySelector('.suggestion-actions').textContent = error.message;
     }
   }
 
@@ -837,6 +989,7 @@ class SidebarController {
         suggestion: suggestion
       });
 
+      if (response.error) throw new Error(response.error);
       if (response.manualAction) {
         // Programmatic reject isn't available for this account —
         // the suggestion is live in the doc, point the user at its ✗ button
@@ -855,7 +1008,9 @@ class SidebarController {
         this.recordFeedback(suggestion, 'rejected');
       }
     } catch (error) {
-      console.error('Error rejecting suggestion:', error);
+      card.classList.remove('rejected');
+      card.classList.add('modified');
+      card.querySelector('.suggestion-actions').textContent = error.message;
     }
   }
 
@@ -981,16 +1136,20 @@ Can you explain more about why this change would improve the document?`;
   }
 
   async acceptAll() {
+    const version = this.documentVersion;
     const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected):not(.modified):not(.dismissed):not(.feedback-card)');
     for (const card of pendingCards) {
+      if (version !== this.documentVersion || !card.isConnected) break;
       const index = parseInt(card.dataset.index);
       await this.acceptSuggestion(index);
     }
   }
 
   async rejectAll() {
+    const version = this.documentVersion;
     const pendingCards = this.suggestionsList.querySelectorAll('.suggestion-card:not(.accepted):not(.rejected):not(.modified):not(.dismissed):not(.feedback-card)');
     for (const card of pendingCards) {
+      if (version !== this.documentVersion || !card.isConnected) break;
       const index = parseInt(card.dataset.index);
       await this.rejectSuggestion(index);
     }
@@ -1024,94 +1183,157 @@ Can you explain more about why this change would improve the document?`;
     this.chatInput.style.height = Math.min(this.chatInput.scrollHeight, 100) + 'px';
   }
 
+  setChatBusy(busy) {
+    this.sendBtn.disabled = busy;
+    this.clearChatBtn.disabled = busy;
+    this.alternativesBtn.disabled = busy;
+    this.sketchBtn.disabled = busy;
+    this.chatMessages.querySelectorAll('.apply-rewrite, .refine-rewrite, .advance-sketch').forEach(btn => btn.disabled = busy);
+  }
+
+  renderHistory(history) {
+    this.history = history;
+    this.chatMessages.innerHTML = history.length ? '' : this.chatWelcome;
+    if (!history.length) {
+      this.chatMessages.querySelector('.welcome-mode').textContent = {
+        coach: 'Ask for feedback, compare alternatives, or sketch a new passage. You decide what goes in the draft.',
+        critic: 'Ask what’s unclear, what a reader might question, or where the argument needs evidence.',
+        editor: 'Request a rewrite, refine the wording and apply a suggestion when ready.'
+      }[this.mode];
+    }
+    for (const [index, turn] of history.entries()) {
+      const { role, content, selection, edit } = turn;
+      if (role === 'user') this.showQuestion(content, selection);
+      else {
+        const bubble = this.addMessageToUI(role, content);
+        this.coaching.decorate(bubble, turn, history[index - 1]?.selection, this.mode);
+        if (edit && this.mode === 'editor') bubble.appendChild(rewriteCard(edit, {
+          refine: draft => this.refineRewrite(draft),
+          apply: draft => this.applyRewrite(draft)
+        }));
+      }
+    }
+    this.chatMessages.scrollTop = this.chatMessages.scrollHeight;
+  }
+
+  refineRewrite(edit) {
+    this.setSketch(false);
+    this.currentSelection = edit.original;
+    this.refineId = edit.id;
+    this.showSelectionPreview(edit.replacement);
+    this.chatInput.placeholder = 'How should this version change?';
+    this.chatInput.focus();
+  }
+
+  async applyRewrite(edit) {
+    if (this.mode !== 'editor' || this.sendBtn.disabled || !this.currentDocId) return;
+    const version = this.documentVersion;
+    const direct = edit.state === 'unsupported';
+    const request = {
+      type: 'applyChatEdit', docId: this.currentDocId, tabId: this.currentTabId, editId: edit.id, direct
+    };
+    if (direct && !await confirmReplacement(edit)) return;
+    if (version !== this.documentVersion) return;
+    this.setChatBusy(true);
+    this.chatStatus.textContent = 'Verifying the passage in Docs…';
+    try {
+      const response = await chrome.runtime.sendMessage(request);
+      if (version !== this.documentVersion) return;
+      if (response.error) throw new Error(response.error);
+      this.renderHistory(response.history);
+      const index = response.history.findIndex(turn => turn.edit?.id === edit.id);
+      this.chatMessages.children[index]?.querySelector('.rewrite-actions')?.scrollIntoView({ block: 'nearest' });
+      this.chatStatus.textContent = '';
+      if (this.refineId === edit.id) this.clearSelection();
+    } catch (error) {
+      if (version === this.documentVersion) {
+        await this.loadChatHistory();
+        if (version === this.documentVersion) this.chatStatus.textContent = error.message;
+      }
+    } finally {
+      if (version === this.documentVersion) this.setChatBusy(false);
+    }
+  }
+
+  showQuestion(message, selection) {
+    const preview = selection?.length > 50 ? selection.slice(0, 50) + '…' : selection;
+    this.addMessageToUI('user', message, preview ? `Re: "${preview}"` : 'Entire document');
+  }
+
   async loadChatHistory() {
+    const version = this.documentVersion;
+    this.setChatBusy(true);
     try {
       const response = await chrome.runtime.sendMessage({
         type: 'getChatHistory',
         docId: this.currentDocId,
         tabId: this.currentTabId
       });
-
-      if (response.history && response.history.length > 0) {
-        // Clear welcome message
-        this.chatMessages.innerHTML = '';
-
-        // Display history
-        response.history.forEach(msg => {
-          this.addMessageToUI(msg.role, msg.content);
-        });
-      }
+      if (version !== this.documentVersion) return;
+      if (response.error) throw new Error(response.error);
+      this.renderHistory(response.history);
+      this.chatStatus.textContent = '';
     } catch (error) {
-      console.error('Error loading chat history:', error);
+      if (version === this.documentVersion) this.chatStatus.textContent = `Could not load chat. ${error.message}`;
+    } finally {
+      if (version === this.documentVersion) this.setChatBusy(false);
     }
   }
 
-  async sendMessage() {
-    const message = this.chatInput.value.trim();
-    if (!message) return;
+  async sendMessage({ task = this.sketching ? 'approach' : null, sourceId, selection = this.currentSelection || null, prompt } = {}) {
+    const input = this.chatInput.value.trim();
+    const message = prompt || (task === 'alternatives' ? 'Show three alternatives.' + (input ? ' ' + input : '')
+      : input);
+    if (!message || this.sendBtn.disabled || !this.currentDocId) return;
 
-    // Save selection before clearing
-    const selectionForMessage = this.currentSelection;
-
-    // Build the full message with selection context if present. The whole
-    // document always goes along as context (the background marks the selected
-    // passage inline), so a question about one line is answered in context.
-    let fullMessage = message;
-    if (selectionForMessage) {
-      fullMessage = `Regarding this selected passage from the document (marked in place in the document context):\n"${selectionForMessage}"\n\n${message}`;
+    const version = this.documentVersion;
+    const refineId = task ? null : this.refineId;
+    this.coaching.open(false);
+    if (!sourceId) {
+      this.chatInput.value = '';
+      this.autoResizeInput();
+      this.clearSelection();
+      this.setSketch(false);
     }
-
-    // Clear input and selection
-    this.chatInput.value = '';
-    this.autoResizeInput();
-    this.clearSelection();
-
-    // Remove welcome message if present
-    const welcome = this.chatMessages.querySelector('.chat-welcome');
-    if (welcome) welcome.remove();
-
-    // Add user message to UI with selection context if present
-    if (selectionForMessage) {
-      const truncatedSelection = selectionForMessage.length > 50
-        ? selectionForMessage.substring(0, 50) + '...'
-        : selectionForMessage;
-      this.addMessageToUI('user', message, `Re: "${truncatedSelection}" — in full document context`);
-    } else {
-      this.addMessageToUI('user', message, 'Context: Entire document');
-    }
-
-    // Add loading indicator
+    this.chatStatus.textContent = '';
+    this.chatMessages.querySelector('.chat-welcome')?.remove();
+    this.showQuestion(message, selection);
     const loadingEl = this.addLoadingIndicator();
+    this.setChatBusy(true);
 
     try {
-      this.sendBtn.disabled = true;
-
-      // Send message to background (with full context)
-      const response = await chrome.runtime.sendMessage({
+      const response = await this.requestModel({
         type: 'sendChatMessage',
         docId: this.currentDocId,
         tabId: this.currentTabId,
-        message: fullMessage,
-        suggestions: this.suggestions,
-        selection: selectionForMessage || null,
+        message, task, sourceId,
+        suggestions: this.mode === 'editor' ? this.suggestions : [],
+        selection,
+        refineId,
         instructions: this.instructionsInput.value.trim() || null
       });
-
-      // Remove loading indicator
-      loadingEl.remove();
-
-      if (response.error) {
-        throw new Error(response.error);
-      }
-
-      // Add assistant response to UI
-      this.addMessageToUI('assistant', response.reply);
+      if (version !== this.documentVersion) return;
+      if (response.error) throw new Error(response.error);
+      this.renderHistory(response.history);
+      this.chatMessages.lastElementChild?.scrollIntoView({ block: 'start' });
+      if (task && this.chatMessages.clientHeight < 250) this.suggestionsPanel.classList.add('collapsed');
+      this.chatStatus.textContent = response.warning || '';
     } catch (error) {
-      loadingEl.remove();
-      console.error('Error sending message:', error);
-      this.addMessageToUI('assistant', `Sorry, I encountered an error: ${error.message}`);
+      if (version !== this.documentVersion) return;
+      this.renderHistory(this.history || []);
+      if (!sourceId && !this.chatInput.value && !this.currentSelection) {
+        this.chatInput.value = input;
+        this.autoResizeInput();
+        if (selection) {
+          this.currentSelection = selection;
+          this.showSelectionPreview(selection);
+        }
+        this.setSketch(task === 'approach' && this.mode !== 'critic');
+      }
+      this.chatStatus.textContent = `Message failed. ${error.message}`;
     } finally {
-      this.sendBtn.disabled = false;
+      loadingEl.remove();
+      if (version === this.documentVersion) this.setChatBusy(false);
     }
   }
 
@@ -1188,7 +1410,7 @@ Can you explain more about why this change would improve the document?`;
       : this.escapeHtml(content);
 
     msgEl.innerHTML = `
-      <div class="chat-message-sender">${role === 'user' ? 'You' : 'Claude'}</div>
+      <div class="chat-message-sender">${role === 'user' ? 'You' : 'Assistant'}</div>
       ${contextHtml}
       <div class="chat-message-content markdown">${contentHtml}</div>
     `;
@@ -1201,7 +1423,7 @@ Can you explain more about why this change would improve the document?`;
     const msgEl = document.createElement('div');
     msgEl.className = 'chat-message assistant loading';
     msgEl.innerHTML = `
-      <div class="chat-message-sender">Claude</div>
+      <div class="chat-message-sender">Assistant</div>
       <div class="chat-message-content">
         <div class="typing-indicator">
           <span></span>
@@ -1216,26 +1438,29 @@ Can you explain more about why this change would improve the document?`;
   }
 
   async clearChat() {
+    if (this.clearChatBtn.disabled || !this.currentDocId) return;
+    const version = this.documentVersion;
+    this.setChatBusy(true);
     try {
-      await chrome.runtime.sendMessage({
+      const response = await chrome.runtime.sendMessage({
         type: 'clearChatHistory',
         docId: this.currentDocId,
         tabId: this.currentTabId
       });
-
-      // Reset UI
-      this.chatMessages.innerHTML = `
-        <div class="chat-welcome">
-          <p>Ask questions about your document or discuss suggestions with Claude.</p>
-        </div>
-      `;
+      if (version !== this.documentVersion) return;
+      if (response.error) throw new Error(response.error);
+      this.renderHistory([]);
+      this.chatStatus.textContent = '';
     } catch (error) {
-      console.error('Error clearing chat:', error);
+      if (version === this.documentVersion) this.chatStatus.textContent = `Could not clear chat. ${error.message}`;
+    } finally {
+      if (version === this.documentVersion) this.setChatBusy(false);
     }
   }
 
   // Selection methods
   async getSelection() {
+    const version = this.documentVersion;
     try {
       let selectedText = '';
 
@@ -1262,7 +1487,10 @@ Can you explain more about why this change would improve the document?`;
         }
       }
 
+      if (version !== this.documentVersion) return;
       if (selectedText) {
+        this.coaching.open(false);
+        this.refineId = null;
         this.currentSelection = selectedText;
         this.showSelectionPreview(selectedText);
         this.getSelectionBtn.classList.add('active');
@@ -1283,6 +1511,9 @@ Can you explain more about why this change would improve the document?`;
   }
 
   showSelectionPreview(text) {
+    this.selectionPreview.querySelector('.selection-label').textContent = this.refineId ? 'Refining' : 'Selected';
+    this.alternativesBtn.hidden = this.sketching || !!this.refineId;
+    document.getElementById('rewrite-selection').hidden = this.alternativesBtn.hidden;
     // Truncate if too long
     const displayText = text.length > 100 ? text.substring(0, 100) + '...' : text;
     this.selectionText.textContent = displayText;
@@ -1313,10 +1544,11 @@ Can you explain more about why this change would improve the document?`;
   }
 
   clearSelection() {
+    this.refineId = null;
     this.currentSelection = '';
     this.selectionPreview.classList.add('hidden');
     this.getSelectionBtn.classList.remove('active');
-    this.chatInput.placeholder = 'Type a message...';
+    this.chatInput.placeholder = this.sketching ? 'What do you want to say?' : 'Ask about this draft…';
   }
 
   // Instructions methods
@@ -1337,7 +1569,9 @@ Can you explain more about why this change would improve the document?`;
   async loadInstructions() {
     if (!this.currentDocId) return;
     const key = `instructions_${this.currentDocId}`;
+    const version = this.documentVersion;
     const result = await chrome.storage.local.get(key);
+    if (version !== this.documentVersion || this.instructionsInput.value) return;
     const saved = result[key] || '';
     this.instructionsInput.value = saved;
     if (saved) {

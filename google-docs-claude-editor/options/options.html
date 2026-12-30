@@ -12,15 +12,50 @@
       <h1>Claude Docs Editor Settings</h1>
     </header>
 
+      <section class="settings-section">
+        <h2><label for="writing-mode">Writing mode</label></h2>
+        <div class="input-group">
+          <select id="writing-mode">
+              <option value="coach">Coach</option>
+              <option value="critic">Critic</option>
+              <option value="editor">Editor</option>
+          </select>
+        </div>
+        <p class="description">Coach offers examples on request. Critic focuses on questions and feedback. Editor enables suggested edits and direct replacement with confirmation. This choice applies to all Docs. “Review in Doc” and comment replies post comments in every mode.</p>
+      </section>
+
     <main>
       <section class="settings-section">
-        <h2>Anthropic API Key</h2>
+        <h2><label for="billing-select">Billing</label></h2>
+        <div class="input-group">
+          <select id="billing-select">
+            <option value="subscription">Subscription only</option>
+            <option value="preferred">Subscription preferred</option>
+            <option value="openrouter">OpenRouter (paid)</option>
+          </select>
+        </div>
+        <p class="description billing-description" id="billing-description"></p>
+        <div class="subscription-options">
+          <div class="catalog-update">
+            <strong>Local companion</strong>
+            <button type="button" id="check-companion" class="secondary-btn">Check connections</button>
+          </div>
+          <p id="companion-status" role="status">Check your local clients without sending a document.</p>
+          <p class="description">Account limits apply. Disable paid overages in Claude and ChatGPT to avoid using extra credits. The companion turns off Gemini credit overages for its requests.</p>
+          <label class="fable-confirm">
+            <input type="checkbox" id="fable-included">
+            My Claude Team seat includes Fable (Premium).
+          </label>
+        </div>
+      </section>
+
+      <section class="settings-section" id="openrouter-settings">
+        <h2>OpenRouter API Key</h2>
         <p class="description">
-          Enter your Anthropic API key to enable Claude to review your documents.
-          You can get an API key from <a href="https://console.anthropic.com/" target="_blank">console.anthropic.com</a>
+          Only needed for paid OpenRouter requests. Get a key at <a href="https://openrouter.ai/settings/keys" target="_blank">openrouter.ai/settings/keys</a>.
         </p>
         <div class="input-group">
-          <input type="password" id="api-key-input" placeholder="sk-ant-api03-...">
+          <input type="password" id="api-key-input" placeholder="sk-or-v1-...">
           <button id="toggle-visibility" class="icon-btn" title="Toggle visibility">
             <span class="eye-icon">👁</span>
           </button>
@@ -28,36 +63,29 @@
       </section>
 
       <section class="settings-section">
-        <h2>Claude Model</h2>
-        <p class="description">Choose which Claude model powers suggestions, reviews, and chat. You can also switch models from the sidebar.</p>
-        <div class="radio-group">
-          <label class="radio-option">
-            <input type="radio" name="claude-model" value="claude-opus-4-8" checked>
-            <span class="radio-label">
-              <strong>Opus 4.8</strong>
-              <small>Most capable — best feedback quality</small>
-            </span>
-          </label>
-          <label class="radio-option">
-            <input type="radio" name="claude-model" value="claude-sonnet-5">
-            <span class="radio-label">
-              <strong>Sonnet 5</strong>
-              <small>Fast and smart — great balance of quality and cost</small>
-            </span>
-          </label>
-          <label class="radio-option">
-            <input type="radio" name="claude-model" value="claude-haiku-4-5">
-            <span class="radio-label">
-              <strong>Haiku 4.5</strong>
-              <small>Fastest and cheapest — good for quick passes</small>
-            </span>
-          </label>
+        <h2><label for="model-select">Model</label></h2>
+        <p class="description">
+          Choose a version or pick <strong>Latest</strong> to follow new releases in a model family.
+          The list comes from <a href="https://openrouter.ai/models" target="_blank">OpenRouter</a>.
+          Availability depends on the account you use.
+        </p>
+        <div class="input-group">
+          <select id="model-select"></select>
+        </div>
+        <p id="model-route" role="status"></p>
+        <div class="input-group hidden" id="custom-model-group">
+          <input type="text" id="custom-model-input" list="catalog-models" aria-label="Custom model ID" placeholder="Search by name or enter vendor/model-name" autocomplete="off">
+          <datalist id="catalog-models"></datalist>
+        </div>
+        <div class="catalog-update">
+          <span id="catalog-status" role="status"></span>
+          <button type="button" id="refresh-models" class="secondary-btn">Refresh models</button>
         </div>
       </section>
 
       <section class="settings-section">
         <h2>Editing Style</h2>
-        <p class="description">Choose how Claude should approach document editing</p>
+        <p class="description">Choose how the model should approach document editing</p>
         <div class="radio-group">
           <label class="radio-option">
             <input type="radio" name="editing-style" value="balanced" checked>
@@ -85,7 +113,7 @@
 
       <section class="settings-section">
         <h2>Focus Areas</h2>
-        <p class="description">Select which types of improvements Claude should suggest</p>
+        <p class="description">Select which types of improvements the model should suggest</p>
         <div class="checkbox-group">
           <label class="checkbox-option">
             <input type="checkbox" name="focus" value="grammar" checked>
@@ -113,7 +141,7 @@
       <section class="settings-section">
         <h2>Writing Samples</h2>
         <p class="description">
-          Paste examples of your writing so Claude can match your voice and style when making suggestions.
+          Paste examples of your writing so the model can match your voice and style when making suggestions.
         </p>
         <div class="sample-input-group">
           <input type="text" id="sample-label-input" placeholder="Label (e.g., Blog post, Email)" maxlength="50">
@@ -127,13 +155,13 @@
       <section class="settings-section">
         <h2>Style Profile</h2>
         <p class="description">
-          Claude automatically learns your editing preferences from accepted and rejected suggestions.
+          The model automatically learns your editing preferences from accepted and rejected suggestions.
           The style profile below is generated after every 10 decisions.
         </p>
         <div class="profile-stats">
           <span id="feedback-count">0</span> feedback decisions tracked
         </div>
-        <textarea id="style-profile-textarea" rows="6" placeholder="No style profile yet. Accept or reject suggestions to help Claude learn your preferences." readonly></textarea>
+        <textarea id="style-profile-textarea" rows="6" placeholder="No style profile yet. Accept or reject suggestions to help the model learn your preferences." readonly></textarea>
         <div class="profile-actions">
           <button id="edit-profile-btn" class="secondary-btn">Edit</button>
           <button id="save-profile-btn" class="secondary-btn hidden">Save</button>
@@ -162,11 +190,11 @@
     </main>
 
     <footer>
-      <p>Claude Docs Editor v1.0.0</p>
+      <p>Claude Docs Editor <span id="version"></span></p>
       <p><a href="https://github.com/anthropics/claude-docs-editor" target="_blank">Documentation</a></p>
     </footer>
   </div>
 
-  <script src="options.js"></script>
+  <script src="options.js" type="module"></script>
 </body>
 </html>
