@@ -1172,7 +1172,39 @@ main {
   color: #282636;
   font-size: 13px;
 }
-#review-report[open] { display: flex; flex-direction: column; }
+#review-report[open], #review-tools[open] { display: flex; flex-direction: column; }
+.review-tools-row, .tool-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.review-tools-row { justify-content: space-evenly; margin-top: 5px; }
+.review-tools-row button { font-weight: 600; color: #15645f; }
+#tool-content { min-height: 0; overflow-y: auto; padding-right: 3px; }
+#tool-content[inert] { opacity: .65; }
+#tool-status:not(:empty) { color: #8c471a; padding: 6px 0; }
+#tool-route { color: #5539af; padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1px solid #e4e1f2; }
+#tool-content :is(label,h4) { display: block; margin: 12px 0 3px; font-weight: 600; }
+#tool-content textarea {
+  width: 100%;
+  padding: 9px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  font-weight: 400;
+  border: 1px solid #cfc9df;
+  border-radius: 8px;
+  resize: vertical;
+  margin-top: 5px;
+}
+#tool-content p { white-space: pre-wrap; }
+#tool-content h3 { color: #116b62; margin-top: 14px; }
+#tool-content ul { padding-left: 18px; }
+#tool-content summary { cursor: pointer; font-size: 12px; color: #543da5; font-weight: 500; }
+#tool-content .tool-clear { border-top: 1px solid #e5e3ed; padding-top: 12px; margin: 20px 0 4px; }
+#tool-content .tool-clear summary { color: #96442a; }
+.tool-clear p { margin: 8px 0; }
+.tool-actions { margin: 12px 0; }
+.reader-comparison, .past-review { margin-top: 12px; padding: 10px; border-radius: 9px; background: #f1f9f7; }
+#tool-content .reader-comparison h3 { margin: 0 0 5px; }
+.past-review { background: #f7f6fb; }
+.past-review[open] > summary { margin-bottom: 8px; }
 #report-body { overflow-y: auto; min-height: 0; }
 .comparison-credit { margin: 6px 0; font-weight: 500; color: #14655f; }
 .comparison-section { border-top: 1px solid #d8eae8; padding: 12px 0; }

@@ -102,6 +102,9 @@
                 </button>
               </div>
               <button id="multi-review" class="primary-btn">Multi-model review…</button>
+              <div class="review-tools-row">
+                <button id="reader-open" class="tool-link" aria-haspopup="dialog">Comprehension test</button>
+              </div>
               <button id="reopen-report" class="tool-link hidden">View comparison</button>
               <div id="progress-section" class="hidden">
                 <div class="progress-bar">
@@ -298,6 +301,15 @@
       <details><summary></summary><pre></pre></details>
     </article>
   </template>
+  <dialog id="review-tools" class="panel-dialog" aria-labelledby="tool-title">
+    <form method="dialog" class="review-header-row">
+      <h2 id="tool-title"></h2>
+      <button class="small-btn secondary" aria-label="Close report">Close</button>
+    </form>
+    <p id="tool-route" class="report-meta"></p>
+    <p id="tool-status" role="status"></p>
+    <div id="tool-content"></div>
+  </dialog>
   <dialog id="review-setup" class="panel-dialog" aria-labelledby="setup-title">
     <form>
       <h2 id="setup-title">Multi-model review</h2>

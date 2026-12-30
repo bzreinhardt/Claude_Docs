@@ -10,6 +10,8 @@ import { DocumentParser } from '../lib/document-parser.js';
 import { ChatManager, conversationKey } from '../lib/chat-manager.js';
 import { applyChatEdit, parseChatReply } from '../lib/chat-edits.js';
 import { currentWritingMode, requireEditor, prepareSketch, parseWritingReply } from '../lib/writing.js';
+import { readBlind, compareIntent } from '../lib/reader.js';
+import { updateRecord } from '../lib/review-records.js';
 import { compareReviews } from '../lib/multi-review.js';
 import { StyleManager } from '../lib/style-manager.js';
 
@@ -134,13 +136,17 @@ async function applySuggestedEdit(api, docId, suggestion, tabId) {
 async function initClaudeApi(request = {}) {
   const { openrouterApiKey, claudeModel } = await chrome.storage.sync.get(['openrouterApiKey', 'claudeModel']);
   const model = resolveModel(claudeModel);
+  // Neither step of the comprehension test may use reference files, even
+  // when a stale sidebar includes a valid attachment version.
+  const blind = request.type === 'blindRead' || request.type === 'compareIntent';
+  const attachmentVersion = blind ? undefined : request.attachmentVersion;
   const keys = ['billingMode', 'fableIncluded'];
   const fileKey = attachmentKey(request.docId);
-  if (request.attachmentVersion !== undefined) keys.push(fileKey);
+  if (attachmentVersion !== undefined) keys.push(fileKey);
   if (model.startsWith('~') || request.type === 'multiReview') keys.push(CATALOG_KEY);
   const local = await chrome.storage.local.get(keys);
   const mode = billingMode(local.billingMode);
-  const files = selectedAttachments(local[fileKey], request.attachmentVersion);
+  const files = selectedAttachments(local[fileKey], attachmentVersion);
   if (request.billingMode && (request.billingMode !== mode || request.model !== model)) {
     throw new Error('The model or billing choice changed. Please try again.');
   }
@@ -155,7 +161,7 @@ async function initClaudeApi(request = {}) {
     }).catch(() => null);
     if (reply?.approved !== true) return false;
     const current = await chrome.storage.local.get(['billingMode', fileKey]);
-    selectedAttachments(current[fileKey], request.attachmentVersion);
+    selectedAttachments(current[fileKey], attachmentVersion);
     const saved = await chrome.storage.sync.get(['openrouterApiKey', 'claudeModel']);
     return current.billingMode === mode && resolveModel(saved.claudeModel) === model &&
       saved.openrouterApiKey === openrouterApiKey;
@@ -898,6 +904,16 @@ async function handleChatMessage(docId, userMessage, suggestions, tabId, request
   }, request.refineId);
 }
 
+// Exclude pending suggestions so a reader sees only what the author has
+// committed to the draft. Return body text only, without title or metadata.
+async function readDraft({ docId, tabId }) {
+  await googleApi.authenticate();
+  const document = await googleApi.getDocument(docId, true, 'PREVIEW_WITHOUT_SUGGESTIONS');
+  const { text } = new DocumentParser().parse(document, tabId);
+  if (!text.trim()) throw new Error('This Docs tab has no draft text.');
+  return text;
+}
+
 /**
  * Message handler
  */
@@ -907,6 +923,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     switch (message.type) {
       case 'getSuggestions':
         return await getSuggestions(message.docId, message.tabId, message);
+
+      case 'blindRead':
+        return updateRecord(chatManager, 'reader', message, async record => {
+          const client = await initClaudeApi(message);
+          const draft = await readDraft(message);
+          const current = await readBlind(client, draft);
+          return { current, previous: record?.current };
+        });
+
+      case 'compareIntent':
+        return updateRecord(chatManager, 'reader', message, async record => {
+          const client = await initClaudeApi(message);
+          const current = await compareIntent(client, record?.current, message.intent);
+          return { ...record, current };
+        });
+
+      case 'clearReadings':
+        return updateRecord(chatManager, 'reader', message);
 
       case 'multiReview':
       case 'getReview':
